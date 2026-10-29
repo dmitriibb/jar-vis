@@ -2,6 +2,16 @@
 
 Status: knowledge plus optional server/browser text flow, 2026-10-18. See `plan.agentic-rag.md` for the full roadmap.
 
+2026-10-19 extension: MCP also supports `list_facts({query?})`,
+`remember_fact({key,text,source_reference})` and `forget_fact({fact_id})`.
+`remember_fact` normalizes a stable key and atomically replaces its active value
+on correction. Facts live in PostgreSQL and are immediately readable; they do
+not require an import job or embedding provider. Forgetting deletes the active
+row, not historical backups or conversations. Agents may write only on explicit
+user requests. Knowledge advertises `memory:true`; semantic search remains false.
+The Home managed iframe transport and Compose data/backup contracts are in
+`deploy/README.md`; Desktop startup/transport remains unchanged.
+
 ## Component ownership
 
 | Mode | Required | Optional | Turn and schedule owner |
@@ -16,7 +26,7 @@ Desktop configuration and startup have no new dependencies. Missing knowledge mu
 
 The independently runnable `services/knowledge` package is **not Jarvis Server**. It exposes data operations; it has no session orchestration, voice, coding tools, or model generation. Its MCP adapter and the optional Jarvis Server call these same operations.
 
-`services/server` is now the optional Node gateway; `assistant/web` serves the real browser client and proxies its API requests. Each uses `.env` configuration and `npm start`; neither requires an npm dependency install. Gateway login supports a separate server password with an eight-hour HttpOnly/SameSite=Strict cookie, or bearer authentication. Web settings keep the backend URL in local storage and that backend's secret in tab session storage, including for authenticated streaming fetch; there are no secrets in stream URLs. Direct connections require an explicitly allowed browser origin. It authenticates to knowledge and OpenCode on the server. Only a dedicated server-owned workspace is exposed; Desktop/global sessions and provider credentials are never forwarded. SSE contains session-filtered deltas and periodic recoverable snapshots; reconnect never replays a prompt. In-process admission/permission locks assume one gateway per workspace. Scheduling, personal-memory writes and Desktop server transport remain unimplemented. See component READMEs for the implemented routes and limitations.
+`services/server` is now the optional Node gateway; `assistant/web` serves the real browser client and proxies its API requests. Each uses `.env` configuration and `npm start`; neither requires an npm dependency install. Gateway login supports a separate server password with an eight-hour HttpOnly/SameSite=Strict cookie, or bearer authentication. Web settings keep the backend URL in local storage and that backend's secret in tab session storage, including for authenticated streaming fetch; there are no secrets in stream URLs. Direct connections require an explicitly allowed browser origin. It authenticates to knowledge and OpenCode on the server. Only a dedicated server-owned workspace is exposed; Desktop/global sessions and provider credentials are never forwarded. SSE contains session-filtered deltas and periodic recoverable snapshots; reconnect never replays a prompt. In-process admission/permission locks assume one gateway per workspace. Scheduling and Desktop server transport remain unimplemented. Explicit personal-memory writes are implemented. The gateway now supports independent persistent remote MCP connections, redacted web settings and scoped manual refresh; Home enforces its own app permissions. See component READMEs for the implemented routes and limitations.
 
 Backend model/agent defaults persist in `.data/settings.json` and override initial `.env` defaults. The default personality is `jarvis-home-assistant`; a study companion is also exposed. The catalog contains only enabled tool-capable provider models and server-owned Jarvis personalities. Saving defaults never silently changes existing conversations; explicit idle-session preference updates call the installed OpenCode v2 model/agent endpoints. Verified v2 `Model.Ref` uses `{ id, providerID }`, not a `modelID` field. History is limited to the ten newest owned conversations. Browser speech controls are disabled placeholders.
 
@@ -56,7 +66,7 @@ Checked the local executable and live `/api/info` + `/openapi.json` on 2026-10-1
 - For a search/read-only agent, set `codemode: false` on that MCP server. Denying `execute` while leaving default Code Mode hides its tools. See [v2 MCP docs](https://dev.opencode.ai/v2/docs/mcp-servers/) and [v2 permissions](https://dev.opencode.ai/v2/docs/permissions/).
 - Experimental routes must be rechecked before M4; their presence is not proof that an unbuilt MCP adapter works.
 
-The optional live smoke test uses a temporary project-local configuration and a throwaway session to verify real read-only tool calls through the existing OpenCode/provider account. No existing global or Desktop workspace MCP configuration is modified. Dima confirmed using the existing OpenAI provider for development; home-server provider selection is deferred. An OpenCode chat login does not supply an embedding adapter in this implementation.
+The optional live smoke test uses a temporary project-local configuration and a throwaway session to verify real read-only tool calls through the existing OpenCode/provider account. No existing global or Desktop workspace MCP configuration is modified. An OpenCode chat login does not supply an embedding adapter in this implementation.
 
 ## Desktop regression baseline
 

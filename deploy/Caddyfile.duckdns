@@ -1,0 +1,28 @@
+# One wildcard certificate avoids competing TXT challenges at DuckDNS.
+https://*.{$HOME_DOMAIN} {
+  tls {
+    issuer acme {
+      dir https://acme-v02.api.letsencrypt.org/directory
+      dns duckdns {env.DUCKDNS_API_TOKEN} {
+        override_domain {$HOME_DOMAIN}
+      }
+      resolvers 1.1.1.1:53 8.8.8.8:53
+      propagation_timeout 5m
+    }
+  }
+  @outside not remote_ip {$LAN_CIDR} 127.0.0.0/8
+  respond @outside "Home LAN only" 403
+  @dashboard host dashboard.{$HOME_DOMAIN}
+  handle @dashboard {
+    # Bundled Light clients authenticate to Jarvis directly, independently of Home.
+    handle_path /jarvis-light/* {
+      reverse_proxy web:47833
+    }
+    handle {
+      reverse_proxy {$HOME_UPSTREAM} {
+        header_up Host {http.request.hostport}
+      }
+    }
+  }
+  respond "No service configured for this name" 404
+}

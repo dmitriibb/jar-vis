@@ -153,8 +153,11 @@ pub fn pet_ptt_up(app: Shared, source: PetPttSource) {
 }
 
 #[tauri::command]
-pub fn new_session(app: Shared) {
-    app.send(Event::NewSession);
+pub fn new_session(app: Shared, directory: Option<PathBuf>) {
+    app.send(match directory {
+        Some(dir) => Event::NewSessionIn(dir),
+        None => Event::NewSession,
+    });
 }
 
 #[tauri::command]
@@ -184,12 +187,17 @@ pub async fn list_projects(app: Shared<'_>) -> CmdResult<Vec<ProjectRef>> {
     app.backend.list_projects().await.map_err(err)
 }
 
-/// Sessions of one project, or of the Jar-vis workspace when `project_id` is None.
+/// Sessions of one folder (`directory`), of one project (`project_id`), or of the Jar-vis workspace when neither is given.
 #[tauri::command]
-pub async fn list_sessions(app: Shared<'_>, project_id: Option<String>) -> CmdResult<Vec<SessionSummary>> {
-    match project_id {
-        Some(id) => app.backend.list_project_sessions(&id).await,
-        None => {
+pub async fn list_sessions(
+    app: Shared<'_>,
+    project_id: Option<String>,
+    directory: Option<PathBuf>,
+) -> CmdResult<Vec<SessionSummary>> {
+    match (directory, project_id) {
+        (Some(dir), _) => app.backend.list_sessions(&dir).await,
+        (None, Some(id)) => app.backend.list_project_sessions(&id).await,
+        (None, None) => {
             let dir = app.config.read().workspace_dir();
             app.backend.list_sessions(&dir).await
         }

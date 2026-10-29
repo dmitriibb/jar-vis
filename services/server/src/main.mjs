@@ -11,10 +11,11 @@ if (knowledgeFile) {
 }
 const config = {
   token: process.env.JARVIS_SERVER_TOKEN,
+  speechURL: process.env.JARVIS_SPEECH_URL || '',
   origins: (process.env.JARVIS_WEB_ORIGINS || 'http://localhost:47833,http://127.0.0.1:47833').split(',').map(s => s.trim()),
   secureCookie: process.env.JARVIS_COOKIE_SECURE === 'true',
   workspace: path.resolve(process.env.JARVIS_WORKSPACE || '.data/workspace'),
-  modelDirectory: path.resolve('../../sessions'),
+  modelDirectory: path.resolve(process.env.OPENCODE_MODEL_DIRECTORY || '../../sessions'),
   model: process.env.OPENCODE_MODEL || '',
   agent: process.env.JARVIS_DEFAULT_AGENT || 'jarvis-home-assistant',
   opencodeURL: process.env.OPENCODE_URL || '',

@@ -34,14 +34,15 @@ export const api = {
   sendText: (text: string) => invoke<void>("send_text", { text }),
   petPttDown: (source: "secondary" | "mic_button") => invoke<void>("pet_ptt_down", { source }),
   petPttUp: (source: "secondary" | "mic_button") => invoke<void>("pet_ptt_up", { source }),
-  newSession: () => invoke<void>("new_session"),
+  newSession: (directory: string | null = null) => invoke<void>("new_session", { directory }),
   abort: () => invoke<void>("abort"),
   replyPermission: (id: string, reply: PermissionReply) => invoke<void>("reply_permission", { id, reply }),
   replayLast: () => invoke<void>("replay_last"),
   cancelTask: (id: string) => invoke<void>("cancel_task", { id }),
 
   listProjects: () => invoke<ProjectRef[]>("list_projects"),
-  listSessions: (projectId: string | null) => invoke<SessionSummary[]>("list_sessions", { projectId }),
+  listSessions: (projectId: string | null, directory: string | null = null) =>
+    invoke<SessionSummary[]>("list_sessions", { projectId, directory }),
   attach: (sessionId: string, directory: string) => invoke<void>("attach", { sessionId, directory }),
   detach: () => invoke<void>("detach"),
   openSessionIn: (target: OpenTarget) => invoke<void>("open_session_in", { target }),

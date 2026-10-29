@@ -2,6 +2,7 @@
 //! [`Event`]s (hotkey, UI commands, transcripts) plus the backend event stream.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,6 +39,8 @@ pub enum Event {
     SpeechEnded { generation: u64, end: SpeechEnd },
     ClearError(u64),
     NewSession,
+    /// A new session in a folder outside the workspace, attached to.
+    NewSessionIn(PathBuf),
     Abort,
     ReplyPermission { id: String, reply: PermissionReply },
     SetMuted(bool),
@@ -333,6 +336,11 @@ impl Orchestrator {
             }
             Event::NewSession => {
                 if let Err(e) = self.new_session().await {
+                    self.fail(format!("Could not start a session: {e:#}"));
+                }
+            }
+            Event::NewSessionIn(dir) => {
+                if let Err(e) = self.new_session_in(&dir).await {
                     self.fail(format!("Could not start a session: {e:#}"));
                 }
             }
@@ -725,6 +733,17 @@ impl Orchestrator {
             return Err(anyhow!("opencode is not running"));
         }
         self.create_workspace_session().await.map(|_| ())
+    }
+
+    /// Like attaching: the folder's project keeps opencode's default agent.
+    async fn new_session_in(&mut self, dir: &Path) -> Result<()> {
+        if !self.connected {
+            return Err(anyhow!("opencode is not running"));
+        }
+        let model = ModelRef::parse(&self.cfg().opencode.model);
+        let info = self.backend().create_session(dir, &SessionOpts { agent: None, model }).await?;
+        self.attach(info.as_ref()).await;
+        Ok(())
     }
 
     async fn attach(&mut self, session: SessionRef) {

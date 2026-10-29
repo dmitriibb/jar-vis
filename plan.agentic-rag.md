@@ -1,56 +1,34 @@
 # Jarvis: optional server, personal memory, and Agentic RAG
 
-Status: implementation in progress; M1 and server/browser text flow implemented, M0 automated baseline/contracts recorded, read-only MCP integration verified. Remaining milestone requirements are not complete.
-Date: 2026-10-18.
+The optional gateway, Web client, CPU speech, keyword document search and explicit
+MCP memory are implemented. The [deployment guide](deploy/README.md) covers
+Compose, persistent state and restoration. The [contracts](docs/AGENTIC_RAG_CONTRACTS.md)
+cover service ownership, and [chat attachments](docs/CHAT_ATTACHMENTS.md) cover
+session originals, indexing and retention.
 
-### Implementation progress — 2026-10-18
-
-- Added independently runnable `services/knowledge` (Rust/Axum/SQLx), PostgreSQL/pgvector development Compose file, versioned migration, authenticated management API, and CLI inspector. Desktop startup/configuration are unchanged; Jarvis Server remains optional and unimplemented.
-- M1 verified against real PostgreSQL: Markdown and two-page fictional rulebook PDF imports, originals, headings/pages, English full-text ranking, exact metadata filters, section reads, duplicate uploads, atomic replacement, failed replacement preservation, interrupted-job recovery, and source deletion including durable file cleanup.
-- Added early M4 read-only MCP `search_knowledge`/`read_section` via the official Rust SDK at authenticated `/mcp`. Live test through the existing OpenCode 2.0.26 installation and its existing OpenAI connection completed actual search/read calls and returned the expected trade rule with the correct section UUID. No new OpenCode installation, global config edit, embedding credential, or Jarvis Server was needed.
-- OpenCode v2 tool exposure requires `codemode: false` for this direct-tool, deny-general-execution test agent. The opt-in smoke test uses a temporary location/session/config and cleans them up.
-- Verification: Desktop frontend check (zero errors/warnings), 79 Desktop Rust unit tests without speech engines, knowledge unit/CLI/auth tests, real PostgreSQL/MCP integration test, strict Clippy, and documented CLI demo. Interactive desktop/voice checks remain manual and unverified in this session; M0 is not fully closed.
-- Development fixtures are synthetic, not Dima's personal information. Provider for testing: the existing OpenCode/OpenAI account. Home-server provider is undecided. M2 embeddings/hybrid/fixed-pipeline comparison, M3 personal memory, the rest of M4, M5–M8 remain outstanding. No claim of real-mini-PC resource validation or completed browser/server work.
-- Start/inspect instructions: `services/knowledge/README.md`. Ownership/API contracts and baseline limitations: `docs/AGENTIC_RAG_CONTRACTS.md`.
-- Local run convention: Docker Compose runs only PostgreSQL/pgvector; knowledge service, Jarvis Server, and Jarvis Web run locally using normal Cargo/npm commands. Each component uses an ignored `.env` with a committed `.env.example`; no PowerShell launcher or shell exports are required.
-
-### Server/browser implementation — 2026-10-18
-
-- Browser settings follow-up: compact four-icon header (ten latest sessions, new, settings, minimize); Connection/Backend/Speech settings; per-browser backend URL and per-tab secret; exact-origin CORS and authenticated streaming fetch for direct connections. Shared model/agent defaults persist in ignored `.data/settings.json`; defaults apply to new sessions, with explicit idle-current-session updates. `jarvis-home-assistant` is the default personality, with a study companion option and legacy session-agent alias. Selected and live-tested the existing `openai/gpt-6-luna` model; Desktop remains unchanged. Speech controls are reserved/disabled, not implemented voice features. Added persistence/catalog/session-update/CORS/recent-session regression coverage and verified the browser settings flow.
-
-- Added runnable `services/server` and `assistant/web`, using Node.js 22.16+ with no npm dependencies. Both run with `npm start` and local ignored `.env` files. Existing Desktop code/startup stays independent; no new OpenCode installation or global configuration changes.
-- Gateway: owner login/HttpOnly cookie, exact-origin checks, isolated persistent OpenCode workspace and dedicated bounded knowledge agent, session creation/listing, prompt/stop, permission arbitration, token deltas plus reconnect snapshots, and allowlisted authenticated knowledge management proxy. Knowledge can be absent/offline without disabling ordinary chat. Generated workspace config holds only the knowledge token; cloud credentials remain in OpenCode.
-- Browser: floating SVG pet, expandable responsive session panel, typed chat, live text/tool states, source citation links, document uploads, import progress, source inspection, original downloads and deletion. Plain static assets, no CDN/framework/build step. Same-site iframe loader uses explicit framing allowlist; unrelated-site authentication/pairing remains M7.
-- Verification: seven gateway tests (authentication/origins/logout, session isolation, concurrent prompt/permission arbitration, optional knowledge, filtered events/reconnect, transcript normalization, and knowledge proxy/error isolation), web asset/proxy/frame-policy test, and opt-in live browser-proxy→gateway→existing OpenCode/OpenAI→knowledge MCP test. Live test imported a disposable synthetic source, verified search/read tool completion, correct citation, streamed deltas/snapshots, original download and source reads, then removed only its test source/session. Browser UI verified login, real typed RAG question, completed tool traces, source inspection, and transcript recovery after reload. Static browser assets total approximately 34 KB uncompressed; no mini-PC performance claim.
-- M5/M6 text flow is runnable, not the entire milestone checklist: Desktop server transport, server-owned scheduling, personal-fact UI depend on further work and are not advertised as implemented. M2/M3 embeddings/memory, full M4 evaluation, cross-site M7 pairing, and M8 deployment/resource/restore verification remain outstanding.
+Remaining work includes semantic indexing, broader retrieval evaluation, optional
+Desktop gateway transport, server scheduling, and cross-site pairing. The
+milestones below record the original acceptance criteria.
 
 ## 1. Goal and confirmed requirements
 
-Build this incrementally so Dima can understand and inspect retrieval, memory, and agent decisions. The finished system extends OpenCode with personal knowledge and provides desktop and browser interfaces.
+Build this incrementally so users can inspect retrieval, memory, and agent decisions. The finished system extends OpenCode with personal knowledge and provides desktop and browser interfaces.
 
 - Jarvis Desktop MUST continue working without Jarvis Server. No server account, server installation, database, or knowledge service is required for existing desktop functionality.
 - Jarvis Web requires Jarvis Server.
 - Desktop retains direct access to OpenCode, including an explicitly configured remote OpenCode instance. Connecting Desktop through Jarvis Server is an optional additional mode.
 - Shared knowledge is optional. Missing knowledge must not prevent ordinary chat or current desktop capabilities.
 - Initial language-model generation uses a cloud provider through OpenCode.
-- Target server: a 15 W mini PC, 32 GB total RAM, approximately 10 GB available for this project. Treat that as a ceiling, not permission to consume it all.
-- Browser UI should resemble Desktop: floating pet and expandable session panel. Support a standalone page and embedding in websites Dima controls.
+- Target a resource-limited LAN server and record measured peak resource use.
+- Browser UI should resemble Desktop: floating pet and expandable session panel. Support a standalone page and embedding in websites the operator controls.
 - Some duplicated desktop/server orchestration is acceptable. Desktop independence takes precedence over extracting a perfectly shared backend.
 
-## 2. Current repository state
+## 2. Components
 
-There is currently no separate Jarvis Server. The Tauri desktop process manages voice, application state, scheduling, and communication with OpenCode. Its Svelte UI invokes Tauri commands. Browser development previews use a mock backend, not a real server connection.
-
-Relevant existing files:
-
-- `assistant/app/src-tauri/src/orchestrator.rs`: desktop turn and event handling, currently tied to Tauri and local devices.
-- `assistant/app/src-tauri/src/backend/`: existing agent-backend abstraction and OpenCode implementation.
-- `assistant/app/src-tauri/src/backend/opencode/server.rs`: local discovery/start and explicit remote OpenCode URL support.
-- `assistant/app/src/lib/ipc.ts`: Tauri-specific frontend transport.
-- `assistant/app/src/lib/mock.ts`: browser preview backend.
-- `assistant/skills/quick-note/SKILL.md`: current file-based note capture; not yet a structured memory service.
-
-OpenCode itself runs a service. That service is distinct from the optional Jarvis Server proposed here. Desktop independence means independence from Jarvis Server, not independence from its agent backend or cloud model connectivity.
+- [Desktop](README.md#desktop) uses its own Tauri orchestration and connects straight to OpenCode.
+- [Jarvis Server](services/server/README.md) mediates browser sessions and optional MCP connections.
+- [Jarvis Web](assistant/web/README.md) serves the browser interface, also packaged as [Windows Light](assistant/light/README.md).
+- [Knowledge](services/knowledge/README.md) owns indexing, originals and explicit facts.
 
 ## 3. Mental model
 
@@ -109,7 +87,7 @@ Ordinary app operations do not need a language model or an agent:
 - Display extraction progress, failures, and indexed sections.
 - List, inspect, correct, export, or delete saved facts.
 - Browse a citation's original source and page.
-- Run a search preview so Dima can inspect results before asking for an answer.
+- Run a search preview so the user can inspect results before asking for an answer.
 
 MCP exposes selected knowledge operations as tools to an agent. It is an interface, not the search algorithm or database. The management API and MCP adapter call the same underlying knowledge functions and enforce the same ownership rules.
 
@@ -191,7 +169,7 @@ Requirements:
 - Text-first MVP. Later add a push-to-talk button and optional server speech processing, accounting for microphone permission, HTTPS/secure-context requirements, iframe permissions, and audio playback interaction requirements. Desktop retains its current local voice engines.
 - A widget must work without access to host-page content. Reading the current webpage is a separate explicit integration with a defined data-sharing boundary.
 
-Embedding is supported on sites Dima can edit and whose policies permit the widget. A browser extension can later inject it into other websites, subject to browser/site restrictions. Do not promise universal injection, global desktop hotkeys, or unrestricted background microphone access from a web widget.
+Embedding is supported on sites the operator controls and whose policies permit the widget. A browser extension can later inject it into other websites, subject to browser/site restrictions. Do not promise universal injection, global desktop hotkeys, or unrestricted background microphone access from a web widget.
 
 ## 9. Jarvis Server behavior
 
@@ -205,7 +183,7 @@ Serve behind HTTPS for normal remote/browser deployment and bind private depende
 
 ## 10. Implementation milestones and acceptance criteria
 
-Each milestone should include a short explanation/demo of what was added, inspectable intermediate output, and a focused verification. Stages are deliberately small enough to learn from. Dima authorized implementation after this plan was created.
+Each milestone should include a short explanation/demo of what was added, inspectable intermediate output, and a focused verification. Stages are deliberately small enough to learn from.
 
 ### M0: Record contracts and preserve standalone behavior
 
@@ -221,7 +199,7 @@ Done when the connection modes and contract fixtures are documented and Desktop 
 - Import one text/Markdown source, then one text-based rulebook PDF; display extracted sections and provenance.
 - Implement keyword search and source reading. Establish known-answer questions and missing-answer cases.
 
-Done when Dima can trace question -> retrieved text -> original source without OpenCode or Jarvis Server running.
+Done when an operator can trace question -> retrieved text -> original source without OpenCode or Jarvis Server running.
 
 ### M2: Add embeddings and basic RAG
 

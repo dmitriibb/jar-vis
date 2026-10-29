@@ -5,6 +5,7 @@
   const frame = document.createElement('iframe');
   frame.src = `${origin}/?widget=1`;
   frame.title = 'Jarvis personal assistant';
+  frame.allow = "microphone 'src'; autoplay 'src'";
   frame.referrerPolicy = 'strict-origin';
   Object.assign(frame.style, { position: 'fixed', right: '12px', bottom: '8px', width: '112px', height: '112px', border: '0', background: 'transparent', zIndex: '2147483000', colorScheme: 'normal' });
   function resize(event) {

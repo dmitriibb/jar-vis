@@ -1,0 +1,5 @@
+FROM node:24-bookworm-slim
+ARG COMPONENT
+WORKDIR /app
+COPY ${COMPONENT}/ ./
+CMD ["node", "src/main.mjs"]

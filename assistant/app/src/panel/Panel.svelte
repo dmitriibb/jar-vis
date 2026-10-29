@@ -3,6 +3,7 @@
   import DOMPurify from "dompurify";
   import { marked } from "marked";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { api, on } from "../lib/ipc";
   import type { AgentModel, Exchange, OpenTarget, ScheduledTask, SessionSummary, Snapshot } from "../lib/types";
 
@@ -61,17 +62,66 @@
     if (except !== "tasks") tasksOpen = false;
   }
 
+  // Folder whose sessions the dropdown shows; null is the Jar-vis workspace.
+  let folder = $state<string | null>(null);
+  let folderInput = $state("");
+  let foldersOpen = $state(false);
+  let recentFolders = $state<string[]>(loadRecent());
+
+  function loadRecent(): string[] {
+    try {
+      return JSON.parse(localStorage.getItem("recentFolders") ?? "[]");
+    } catch {
+      return [];
+    }
+  }
+
+  function rememberFolder(dir: string) {
+    recentFolders = [dir, ...recentFolders.filter((d) => d !== dir)].slice(0, 8);
+    try {
+      localStorage.setItem("recentFolders", JSON.stringify(recentFolders));
+    } catch {}
+  }
+
+  function folderName(dir: string | null): string {
+    if (!dir) return "workspace";
+    return dir.replace(/[\/]+$/, "").split(/[\/]/).pop() || dir;
+  }
+
+  async function loadSessions() {
+    try {
+      sessions = await api.listSessions(null, folder);
+      sessionsError = "";
+    } catch (e) {
+      sessions = [];
+      sessionsError = String(e);
+    }
+  }
+
+  async function pickFolder(dir: string | null) {
+    folder = dir;
+    foldersOpen = false;
+    folderInput = "";
+    if (dir) rememberFolder(dir);
+    await loadSessions();
+  }
+
+  /** System folder picker (Explorer on Windows, Finder on macOS). */
+  async function addFolder() {
+    try {
+      const picked = await openDialog({ directory: true, multiple: false, defaultPath: folder ?? undefined });
+      if (typeof picked === "string") await pickFolder(picked);
+    } catch (e) {
+      sessionsError = String(e);
+    }
+  }
+
   async function toggleSessions() {
     closeMenus("sessions");
     sessionsOpen = !sessionsOpen;
     if (!sessionsOpen) return;
-    try {
-      // The Jar-vis workspace sessions, newest first.
-      sessions = await api.listSessions(null);
-      sessionsError = "";
-    } catch (e) {
-      sessionsError = String(e);
-    }
+    foldersOpen = false;
+    await loadSessions();
   }
 
   function switchSession(id: string, directory: string) {
@@ -264,9 +314,27 @@
       </button>
       {#if sessionsOpen}
         <div class="dropdown sessions">
-          <button onclick={() => (closeMenus(), api.newSession())}>＋ New session</button>
+          <button class="folder-bar" title="Switch folder" onclick={() => (foldersOpen = !foldersOpen)}>
+            <span class="row-title">📁 {folderName(folder)} ▾</span>
+            <span class="row-sub">{folder ?? "Jar-vis workspace"}</span>
+          </button>
+          <button onclick={addFolder}>📂 Switch folder…</button>
+          {#if foldersOpen}
+            <div class="folders">
+              <p class="label">Recent folders</p>
+              <button onclick={() => pickFolder(null)}>Jar-vis workspace</button>
+              {#each recentFolders as d (d)}
+                <button onclick={() => pickFolder(d)}><span class="row-title">🕘 {folderName(d)}</span><span class="row-sub">{d}</span></button>
+              {/each}
+              <form onsubmit={(e) => (e.preventDefault(), folderInput.trim() && pickFolder(folderInput.trim()))}>
+                <input type="text" placeholder="…or type a path, Enter" bind:value={folderInput} />
+              </form>
+            </div>
+          {/if}
+          <p class="label">Sessions in this folder</p>
+          <button onclick={() => (closeMenus(), api.newSession(folder))}>＋ New session</button>
           {#if sessionsError}<p class="error">{sessionsError}</p>{/if}
-          {#if !sessions.length && !sessionsError}<p class="hint">No sessions yet.</p>{/if}
+          {#if !sessions.length && !sessionsError}<p class="hint">No opencode sessions in this folder.</p>{/if}
           {#each sessions as s (s.id)}
             <button class:current={s.id === snap?.session?.id} onclick={() => switchSession(s.id, s.directory)}>
               <span class="row-title">{s.title ?? "Untitled session"}</span>
@@ -497,6 +565,31 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 1px;
+  }
+  .folder-bar {
+    border-bottom: 1px solid var(--border);
+  }
+  .folders {
+    border-bottom: 1px solid var(--border);
+    max-height: 170px;
+    overflow-y: auto;
+  }
+  .dropdown .label {
+    margin: 6px 8px 2px;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+  }
+  .folders input {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .folders button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
   }
   .row-title {
     max-width: 100%;

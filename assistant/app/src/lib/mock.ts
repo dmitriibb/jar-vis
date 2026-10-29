@@ -174,7 +174,7 @@ export function install() {
             { id: "ses_mock456", title: "Deploy watch", directory: "C:/workspace/demo/sessions", agent: "jarvis", updated: now - 7_200_000 },
           ];
         case "wizard_info":
-          return { suggestedHome: "C:/Users/you/jar-vis", defaultHotkey: "ControlRight", platform: "windows", accessibility: true, devBuild: true };
+          return { suggestedHome: "C:/workspace/demo/jar-vis", defaultHotkey: "ControlRight", platform: "windows", accessibility: true, devBuild: true };
         case "connection_test":
           return { connected: true, info: snapshot.backend, binary: "C:/tools/opencode.cmd", error: null };
         case "send_text":

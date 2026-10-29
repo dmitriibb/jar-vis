@@ -45,10 +45,10 @@ impl From<anyhow::Error> for ApiError {
         )
     }
 }
-fn bad(message: impl ToString) -> ApiError {
+pub(crate) fn bad(message: impl ToString) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, message.to_string())
 }
-fn missing() -> ApiError {
+pub(crate) fn missing() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Source or section not found".into())
 }
 
@@ -67,11 +67,20 @@ pub fn router(store: Store, token: &str) -> anyhow::Result<Router> {
             move || Ok(crate::mcp::KnowledgeTools::new(tools_store.clone())),
             Default::default(),
             StreamableHttpServerConfig::default()
+                .with_allowed_hosts(
+                    std::env::var("JARVIS_KNOWLEDGE_MCP_HOSTS")
+                        .unwrap_or_else(|_| "localhost,127.0.0.1,::1".into())
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                )
                 .with_legacy_session_mode(false)
                 .with_json_response(true)
                 .enforce_origin_validation(),
         );
     Ok(Router::new()
+        .nest("/v1/chat", crate::attachments::router(app.store.clone()))
         .nest_service("/mcp", mcp)
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/documents", get(documents).post(import))
@@ -123,7 +132,7 @@ async fn capabilities(State(app): State<App>) -> Result<Json<serde_json::Value>,
         .map_err(anyhow::Error::from)?;
     Ok(Json(
         json!({"api_version":1,"service":"jarvis-knowledge","single_owner":true,
-        "keyword_search":true,"semantic_search":false,"memory":false,"mcp":true,
+        "keyword_search":true,"semantic_search":false,"memory":true,"mcp":true,
         "generation":false,"formats":["txt","md","pdf"],"ocr":false,"max_upload_bytes":MAX_UPLOAD}),
     ))
 }

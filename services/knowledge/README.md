@@ -1,8 +1,14 @@
-# Jarvis knowledge: inspect retrieval before adding an agent
+# Jarvis Knowledge
 
-This is the first runnable knowledge milestone (M1), with an early read-only MCP integration. It runs independently of Jarvis Desktop, OpenCode, and the future optional Jarvis Server. Desktop still works as before.
+Knowledge imports text, Markdown and text-based PDFs, keeps originals and indexes
+sections with PostgreSQL full-text search. It runs on its own or with [Jarvis
+Server](../server/README.md). OpenCode can retrieve cited passages through MCP.
+Semantic embeddings remain planned.
 
-It imports UTF-8 text/Markdown and text-based PDFs, keeps originals, indexes sections with PostgreSQL full-text search, and returns the evidence behind a search. The knowledge service does **not** generate answers or call cloud APIs. OpenCode can use its read-only MCP tools to answer with your existing provider. Semantic search, personal facts, Jarvis Server, and the browser pet are later milestones.
+Explicit personal memory uses `list_facts`, `remember_fact` and `forget_fact`.
+Corrections reuse a stable key and forgetting deletes the active fact.
+Conversation transcripts and backups have separate retention. See
+[deployment and backups](../../deploy/README.md).
 
 ## How to run
 
@@ -85,7 +91,7 @@ The test creates a temporary project configuration and session, connects the aut
 
 For OpenCode **2.0.26**, the test sets `mcp.servers.jarvis_knowledge.codemode` to `false`. This exposes the two tools directly while general `execute` stays denied. With default Code Mode, denying `execute` also hides MCP tools routed through it. This is a v2-specific setting; use the installed API and [v2 MCP documentation](https://dev.opencode.ai/v2/docs/mcp-servers/), not v1 config examples.
 
-This demonstrates agent-selected **keyword retrieval**, without embeddings. The MCP endpoint exposes `search_knowledge` and `read_section`; file imports and deletion stay in the management API. It does not yet implement M4's full personal-memory agent or outage/evaluation matrix. The home-server model/provider is still undecided.
+This demonstrates agent-selected **keyword retrieval**, without embeddings. The MCP endpoint exposes `search_knowledge` and `read_section`; file imports and deletion stay in the management API. The broader outage and retrieval evaluation matrix remains open. See the [roadmap](../../plan.agentic-rag.md).
 
 ## Verification
 
@@ -105,3 +111,5 @@ docker compose stop
 ```
 
 Full API and component ownership: `../../docs/AGENTIC_RAG_CONTRACTS.md`. Roadmap: `../../plan.agentic-rag.md`.
+
+Chat attachments (migration3): `/v1/chat/sessions/{id}/attachments` owns metadata in PostgreSQL and originals under `sessions/<session>/<uuid>.<ext>` inside the existing originals root. PDF/Markdown/text reuse the document pipeline; images remain originals/metadata until the user asks the model to save selected facts. [Full storage/API/retention contract](../../docs/CHAT_ATTACHMENTS.md).

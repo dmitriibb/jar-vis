@@ -1,0 +1,19 @@
+{
+  auto_https disable_redirects
+  admin off
+  default_sni {$LAN_IP}
+}
+import /etc/caddy/sites/*.caddy
+https://{$LAN_IP} {
+  tls internal
+  @outside not remote_ip {$LAN_CIDR} 127.0.0.0/8
+  respond @outside "Home LAN only" 403
+  handle_path /jarvis-light/* {
+    reverse_proxy web:47833
+  }
+  handle {
+    reverse_proxy {$HOME_UPSTREAM} {
+      header_up Host {http.request.hostport}
+    }
+  }
+}

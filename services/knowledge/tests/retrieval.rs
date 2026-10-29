@@ -201,7 +201,24 @@ async fn import_search_provenance_replacement_restart_and_delete() {
     assert_eq!(response.status(), StatusCode::OK);
     let value: Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 100000).await.unwrap()).unwrap();
-    assert_eq!(value["result"]["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(value["result"]["tools"].as_array().unwrap().len(), 5);
+    let saved = store
+        .remember("food.breakfast", "Likes apples", "explicit test request")
+        .await
+        .unwrap();
+    let corrected = store
+        .remember("food.breakfast", "Likes pears", "explicit test correction")
+        .await
+        .unwrap();
+    assert_eq!(saved.id, corrected.id);
+    let fresh_memory = Store::connect(url.as_str(), temporary.path().into())
+        .await
+        .unwrap();
+    assert!(fresh_memory.facts("apples").await.unwrap().is_empty());
+    assert_eq!(fresh_memory.facts("pears").await.unwrap().len(), 1);
+    assert!(fresh_memory.forget(saved.id).await.unwrap());
+    assert!(store.facts("").await.unwrap().is_empty());
+    fresh_memory.pool.close().await;
     let response = router
         .clone()
         .oneshot(rpc(

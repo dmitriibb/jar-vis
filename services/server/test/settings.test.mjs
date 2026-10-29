@@ -52,3 +52,19 @@ test('recent sessions are the ten newest owned conversations', async t => {
   const oc = new SettingsOpenCode(await setup(t)); const sessions = await oc.sessions();
   assert.equal(sessions.length, 10); assert.equal(sessions[0].id, 'ses_11'); assert.equal(sessions.at(-1).id, 'ses_2');
 });
+
+test('a new deployment does not silently choose a free catalog provider', async t => {
+  const config = await setup(t); config.model = '';
+  class FreeCatalog extends SettingsOpenCode {
+    async api(route, ...args) {
+      if (route.startsWith('/api/model/default')) return { data: { providerID: 'opencode', id: 'big-pickle' } };
+      if (route.startsWith('/api/model?')) return { data: [{ providerID: 'opencode', id: 'big-pickle', enabled: true, capabilities: { tools: true, output: ['text'] } }] };
+      return super.api(route, ...args);
+    }
+  }
+  await assert.rejects(new FreeCatalog(config).ensureReady(), /Connect a provider/);
+  // An explicitly configured model remains the user's choice.
+  config.model = 'opencode/example-free';
+  const explicit = new FreeCatalog(config); await explicit.ensureReady();
+  assert.equal(explicit.model, 'opencode/example-free');
+});

@@ -4,6 +4,9 @@ node_modules/
 dist/
 assistant/app/src-tauri/gen/
 assistant/app/release-app/
+assistant/light/src-tauri/gen/
+assistant/light/release-app/
+assistant/light/benchmarks/
 
 # downloaded models
 models/*
@@ -16,6 +19,7 @@ sessions/*
 
 .DS_Store
 *.log
+__pycache__/
 
 # Optional knowledge service: private originals and local development token
 services/knowledge/.data/
@@ -25,3 +29,7 @@ services/server/.data/
 .env
 .env.*
 !.env.example
+.secrets/
+/.local/
+/jarvis-data/
+/jarvis-backups/

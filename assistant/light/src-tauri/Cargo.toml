@@ -1,0 +1,24 @@
+[package]
+name = "jarvis-light"
+version = "0.1.0"
+description = "Lightweight remote Jarvis companion"
+edition = "2021"
+rust-version = "1.90"
+
+[build-dependencies]
+tauri-build = { version = "=2.7.1", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.2", features = ["tray-icon"] }
+tauri-plugin-dialog = "=2.8.1"
+tauri-plugin-single-instance = "=2.5.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+percent-encoding = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

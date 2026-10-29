@@ -1,0 +1,8 @@
+FROM node:24-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ripgrep && rm -rf /var/lib/apt/lists/*
+RUN npm install -g @opencode/cli@2.0.26 && opencode --version
+COPY deploy/headless-xdg-open.sh /usr/local/bin/xdg-open
+RUN chmod 755 /usr/local/bin/xdg-open
+ENV HOME=/state
+WORKDIR /data/workspace
+CMD ["opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"]

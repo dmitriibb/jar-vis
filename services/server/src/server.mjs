@@ -3,6 +3,8 @@ import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { OpenCode, HttpError } from './opencode.mjs';
+import { speechBridge } from './speech.mjs';
+import { chatAttachments, attachmentIDs, MAX_FILE } from './attachments.mjs';
 
 const COOKIE = 'jarvis_session';
 const hash = value => createHash('sha256').update(value).digest();
@@ -36,6 +38,8 @@ export function createServer(config, oc = new OpenCode(config)) {
     return null;
   };
   const authorized = req => sessionFor(req) || (req.headers.authorization?.startsWith('Bearer ') && equal(req.headers.authorization.slice(7), config.token));
+  const speech = speechBridge(config, authorized);
+  const attachments = chatAttachments(knowledge);
 
   async function exclusive(id, task) {
     const previous = locks.get(id) || Promise.resolve();
@@ -161,6 +165,12 @@ export function createServer(config, oc = new OpenCode(config)) {
         json(res, 200, { authenticated: true }); return;
       }
       if (!authorized(req)) throw new HttpError(401, 'Connect with your Jarvis Server password.');
+      if (route === '/api/speech' && req.method === 'GET') { json(res, 200, await speech.request('/settings', 'GET')); return; }
+      const speechSettings = route.match(/^\/api\/speech\/(stt|tts)$/);
+      if (speechSettings && req.method === 'PUT') { json(res, 200, await speech.request(`/settings/${speechSettings[1]}`, 'PUT', await jsonBody(req))); return; }
+      const speechModel = route.match(/^\/api\/speech\/(stt|tts)\/(load|unload)$/);
+      if (speechModel && req.method === 'POST') { json(res, 200, await speech.request(`/models/${speechModel[1]}/${speechModel[2]}`, 'POST', {})); return; }
+      if (route === '/api/speech/ticket' && req.method === 'POST') { json(res, 200, speech.ticket((await jsonBody(req)).kind)); return; }
       if (route === '/api/auth' && req.method === 'GET') { json(res, 200, { authenticated: true }); return; }
       if (route === '/api/auth' && req.method === 'DELETE') {
         logins.delete(sessionFor(req)); res.setHeader('Set-Cookie', cookie('')); json(res, 200, { authenticated: false }); return;
@@ -168,10 +178,20 @@ export function createServer(config, oc = new OpenCode(config)) {
       if (route === '/api/status' && req.method === 'GET') {
         const result = { opencode: false, knowledge: false, model: oc.model, memory: false, schedules: false };
         await Promise.all([
-          oc.ensureReady().then(() => { result.opencode = true; result.model = oc.model; }).catch(() => {}),
-          knowledge('/v1/capabilities').then(async r => { result.knowledge = r.ok && Boolean((await r.json()).keyword_search); }).catch(() => {}),
+          oc.ensureReady().then(() => { result.opencode = true; result.model = oc.model; }).catch(error => { result.message = error instanceof HttpError ? error.message : 'OpenCode is unavailable.'; }),
+          knowledge('/v1/capabilities').then(async r => { if (r.ok) { const caps = await r.json(); result.knowledge = Boolean(caps.keyword_search); result.memory = Boolean(caps.memory); } }).catch(() => {}),
         ]);
         if (result.opencode && result.knowledge) await oc.reconnectKnowledge?.().catch(() => {});
+        json(res, 200, result); return;
+      }
+      if (route === '/api/mcp' && req.method === 'GET') { json(res, 200, await oc.mcpSettings()); return; }
+      const mcpServer = route.match(/^\/api\/mcp\/servers\/([a-z][a-z0-9]{0,23})$/);
+      if ((route === '/api/mcp/refresh' && req.method === 'POST') || (mcpServer && ['PUT','DELETE'].includes(req.method))) {
+        const value = req.method === 'PUT' ? await jsonBody(req) : null;
+        const result = await exclusive('settings', async () => {
+          if ([...admissions.values()].some(expiry => expiry > Date.now())) throw new HttpError(409, 'Wait for the submitted turn before changing MCP connections.');
+          return req.method === 'PUT' ? oc.saveMCP(mcpServer[1], value) : req.method === 'DELETE' ? oc.deleteMCP(mcpServer[1]) : oc.refreshMCP();
+        });
         json(res, 200, result); return;
       }
       if (route === '/api/settings' && req.method === 'GET') { json(res, 200, await oc.settings()); return; }
@@ -183,6 +203,21 @@ export function createServer(config, oc = new OpenCode(config)) {
         json(res, 200, (await oc.sessions()).map(s => ({ id: s.id, title: s.title || 'New conversation', updated: s.time?.updated }))); return;
       }
       if (route === '/api/sessions' && req.method === 'POST') { json(res, 201, await oc.create()); return; }
+      const attached = route.match(/^\/api\/sessions\/([\w-]+)\/attachments(?:\/([0-9a-f-]{36}))?$/i);
+      if (attached) {
+        const [, id, fileID] = attached;
+        await oc.owned(id);
+        if (!fileID && req.method === 'GET') { json(res, 200, await attachments.list(id)); return; }
+        if (!fileID && req.method === 'POST') {
+          json(res, 201, await attachments.upload(id, await body(req, MAX_FILE + 65536), req.headers['content-type'])); return;
+        }
+        if (fileID && uuid.test(fileID) && req.method === 'GET') {
+          const response = await attachments.original(id,fileID);
+          res.writeHead(200, {'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename="${fileID}"`});
+          await pipeline(Readable.fromWeb(response.body),res); return;
+        }
+        throw new HttpError(404, 'Route not found.');
+      }
       const match = route.match(/^\/api\/sessions\/([\w-]+)(?:\/(snapshot|events|prompt|interrupt|permissions|preferences)(?:\/([\w-]+))?)?$/);
       if (match) {
         const [, id, action, permissionID] = match;
@@ -199,14 +234,16 @@ export function createServer(config, oc = new OpenCode(config)) {
         }
         if (action === 'prompt' && req.method === 'POST') {
           const value = await jsonBody(req);
-          if (typeof value?.text !== 'string' || !value.text.trim() || value.text.length > 16000) throw new HttpError(400, 'Enter between 1 and 16000 characters.');
-          await exclusive(id, async () => {
+          const fileIDs = attachmentIDs(value?.attachments);
+          if (typeof value?.text !== 'string' || (!value.text.trim() && !fileIDs.length) || value.text.length > 16000) throw new HttpError(400, 'Enter a message or attach a file (up to 16000 characters).');
+          await exclusive('settings', () => exclusive(id, async () => {
             const state = await oc.snapshot(id);
             if (state.active || (admissions.get(id) || 0) > Date.now()) throw new HttpError(409, 'This session is already working. Wait or stop it first.');
+            const loaded = await attachments.prompt(id,fileIDs,oc,state.session);
             admissions.set(id, Date.now() + 3000);
             // Never retry an ambiguous prompt submission: it could already have run.
-            await oc.api(`/api/session/${id}/prompt`, 'POST', { text: value.text.trim() });
-          });
+            await oc.api(`/api/session/${id}/prompt`, 'POST', { text: (value.text.trim() || 'Please review the attached files.') + loaded.context, ...(loaded.files.length ? {files:loaded.files,metadata:{jarvis_attachment_version:1,jarvis_text:value.text.trim() || 'Please review the attached files.',jarvis_attachments:loaded.attachments}} : {}) });
+          }));
           json(res, 202, { accepted: true }); return;
         }
         if (action === 'interrupt' && req.method === 'POST') {
@@ -263,6 +300,8 @@ export function createServer(config, oc = new OpenCode(config)) {
       json(res, error instanceof HttpError ? error.status : 500, { error: error instanceof HttpError ? error.message : 'Jarvis Server could not complete this request.' });
     }
   });
+  server.on('upgrade', (req, socket, head) => speech.upgrade(req, socket, head));
+  server.on('close', () => speech.close());
   const cleanup = setInterval(() => {
     for (const [key, expiry] of logins) if (expiry < Date.now()) logins.delete(key);
     for (const [key, value] of attempts) if (value.expires < Date.now()) attempts.delete(key);

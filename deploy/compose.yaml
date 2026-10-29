@@ -1,0 +1,141 @@
+name: jarvis
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: jarvis
+      POSTGRES_USER: jarvis
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Run init.py}
+    volumes:
+      - ${DATA_ROOT:?Run init.py}/postgres:/var/lib/postgresql/data
+    mem_limit: 768m
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U jarvis -d jarvis']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  knowledge:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.knowledge
+    restart: unless-stopped
+    environment:
+      JARVIS_KNOWLEDGE_DATABASE_URL: postgres://jarvis:${DB_PASSWORD}@db:5432/jarvis
+      JARVIS_KNOWLEDGE_TOKEN: ${KNOWLEDGE_TOKEN}
+      JARVIS_KNOWLEDGE_BIND: 0.0.0.0:47831
+      JARVIS_KNOWLEDGE_MCP_HOSTS: knowledge:47831,localhost,127.0.0.1
+      JARVIS_KNOWLEDGE_DATA_DIR: /originals
+    volumes:
+      - ${DATA_ROOT}/originals:/originals
+    depends_on:
+      db: {condition: service_healthy}
+    mem_limit: 768m
+  opencode:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.opencode
+    restart: unless-stopped
+    environment:
+      OPENCODE_SERVER_PASSWORD: ${OPENCODE_PASSWORD}
+    volumes:
+      - ${DATA_ROOT}/opencode:/state
+      - ${DATA_ROOT}/gateway/workspace:/data/workspace
+    mem_limit: 3g
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.node
+      args: {COMPONENT: services/server}
+    restart: unless-stopped
+    environment:
+      JARVIS_SERVER_HOST: 0.0.0.0
+      JARVIS_SPEECH_URL: http://speech:47834
+      JARVIS_SERVER_TOKEN: ${SERVER_TOKEN}
+      JARVIS_WEB_ORIGINS: ${WEB_ORIGIN},https://${LAN_IP},https://${LAN_IP}:8443,${HOME_ORIGIN:-},${JARVIS_LIGHT_ORIGINS:-https://tauri.localhost}
+      JARVIS_WORKSPACE: /data/workspace
+      OPENCODE_URL: http://opencode:4096
+      OPENCODE_PASSWORD: ${OPENCODE_PASSWORD}
+      OPENCODE_MODEL: ${OPENCODE_MODEL:-}
+      OPENCODE_MODEL_DIRECTORY: /data/workspace
+      JARVIS_KNOWLEDGE_ENV_FILE: ''
+      JARVIS_KNOWLEDGE_URL: http://knowledge:47831
+      JARVIS_KNOWLEDGE_TOKEN: ${KNOWLEDGE_TOKEN}
+    volumes:
+      - ${DATA_ROOT}/gateway:/data
+      # OpenCode must see this workspace at the EXACT same path as the gateway.
+    depends_on: [opencode, knowledge]
+    mem_limit: 384m
+  speech:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.speech
+    restart: unless-stopped
+    environment:
+      SPEECH_KEY: ${SERVER_TOKEN}
+      SPEECH_DATA: /data
+      SPEECH_SMOKE_ORIGIN: ${WEB_ORIGIN}
+    volumes:
+      - ${DATA_ROOT}/speech:/data
+    mem_limit: 1200m
+    cpus: 2.0
+    init: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    healthcheck:
+      test: [CMD, python, -c, 'import os,urllib.request; urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:47834/settings",headers={"X-Speech-Key":os.environ["SPEECH_KEY"]}),timeout=2).close()']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+  https:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.caddy
+    restart: unless-stopped
+    ports:
+      - '${LAN_IP}:443:443'
+      - '${LAN_IP}:8443:443'
+    environment:
+      LAN_IP: ${LAN_IP}
+      LAN_CIDR: ${LAN_CIDR:-${LAN_IP}/24}
+      HOME_UPSTREAM: ${HOME_UPSTREAM:-web:47833}
+      HOME_DOMAIN: ${HOME_DOMAIN:-}
+    env_file:
+      - path: ${DATA_ROOT}/duckdns/credentials.env
+        required: false
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${DATA_ROOT}/tls:/data
+      - ${DATA_ROOT}/duckdns/sites:/etc/caddy/sites:ro
+    mem_limit: 128m
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.node
+      args: {COMPONENT: assistant/web}
+    command: [node, dev.mjs]
+    restart: unless-stopped
+    environment:
+      JARVIS_WEB_HOST: 0.0.0.0
+      JARVIS_SERVER_URL: http://server:47832
+      JARVIS_EMBED_ORIGINS: ${HOME_ORIGIN:-}
+    ports:
+      - '${LAN_IP:?Run init.py}:47833:47833'
+    depends_on: [server]
+    mem_limit: 192m
+  duckdns:
+    image: python:3.12-alpine
+    restart: unless-stopped
+    command: [python, /app/duckdns-update.py]
+    environment:
+      HOME_DOMAIN: ${HOME_DOMAIN:-}
+      LAN_IP: ${LAN_IP}
+    env_file:
+      - path: ${DATA_ROOT}/duckdns/credentials.env
+        required: false
+    volumes:
+      - ./duckdns-update.py:/app/duckdns-update.py:ro
+    mem_limit: 64m
+    cpus: 0.1
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]

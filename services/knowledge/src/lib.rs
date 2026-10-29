@@ -1,6 +1,8 @@
 pub mod api;
+pub mod attachments;
 pub mod extract;
 pub mod mcp;
+pub mod memory;
 pub mod store;
 
 pub const MAX_UPLOAD: usize = 10 * 1024 * 1024;
