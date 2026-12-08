@@ -15,8 +15,11 @@ html.widget-mode { color-scheme: light dark; }
 .pet img { pointer-events: none; }
 .pet.listening { outline: 4px solid #48a688; outline-offset: 4px; }
 .pet.speaking { filter: drop-shadow(0 0 8px #48a688); }
+/* Hey Jarvis is on for this device: a small dot, green while listening for the wake word. */
+.pet.wake-ready::after, .pet.wake-paused::after { content: ''; position: absolute; top: 8px; right: 8px; width: 10px; height: 10px; border-radius: 50%; background: #48a688; box-shadow: 0 0 0 2px #fff; pointer-events: none; }
+.pet.wake-paused::after { background: #d9a13b; }
 .voice-status { margin: 8px 16px; font-size: 12px; color: var(--ink); overflow-wrap: anywhere; max-height: 65px; overflow: auto; }
-#stt-form, #tts-form { border-bottom: 1px solid var(--line); padding: 14px 0; }
+#stt-form, #tts-form, #wake-form { border-bottom: 1px solid var(--line); padding: 14px 0; }
 
 .pending-files { display:flex; flex-wrap:wrap; gap:5px; max-height:90px; overflow:auto; }
 .attachment-chip { display:flex; align-items:center; gap:6px; padding:3px 6px; border:1px solid var(--line); border-radius:6px; font-size:10px; max-width:100%; }

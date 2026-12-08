@@ -25,7 +25,7 @@ export function speechBridge(config, authorized) {
     request,
     ticket(kind) {
       if (!target) throw new HttpError(503, 'Speech worker is not configured.');
-      if (!['stt','tts'].includes(kind)) throw new HttpError(400, 'Unknown speech engine.');
+      if (!['stt','tts','wake'].includes(kind)) throw new HttpError(400, 'Unknown speech engine.');
       for (const [id, value] of tickets) if (value.expiry < Date.now()) tickets.delete(id);
       if (tickets.size >= 64) throw new HttpError(429, 'Too many pending speech connections.');
       const ticket = randomBytes(32).toString('hex');
@@ -36,7 +36,7 @@ export function speechBridge(config, authorized) {
       const reject = status => { socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\n\r\n`); };
       socket.on('error', () => socket.destroy());
       const url = new URL(req.url, 'http://jarvis.invalid');
-      const match = url.pathname.match(/^\/api\/speech\/stream\/(stt|tts)$/);
+      const match = url.pathname.match(/^\/api\/speech\/stream\/(stt|tts|wake)$/);
       const token = url.searchParams.get('ticket'), value = tickets.get(token);
       tickets.delete(token);
       // Browser WebSockets cannot set Authorization. Short-lived single-use tickets

@@ -22,6 +22,8 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+import wake
+
 ROOT = Path(os.environ.get("SPEECH_DATA", "/data"))
 KEY = os.environ.get("SPEECH_KEY", "")
 CATALOG = {
@@ -38,6 +40,15 @@ CATALOG = {
                      "path": "ru/ru_RU/irina/medium/ru_RU-irina-medium"},
     },
 }
+# Devices listening for "Hey Jarvis" at once. Each costs about 2% of one CPU core.
+WAKE_STREAMS = 4
+# A wake stream ends after this long while waiting (the proxies cap a WebSocket at two
+# minutes) and the device opens the next one at once.
+WAKE_RENEW_S = 90
+WAKE_SCORE = 0.7       # openWakeWord's 0.5 let a synthetic "Hey Travis" through
+WAKE_SILENCE_S = 6     # nothing said after the wake word: give up
+WAKE_PAUSE_S = 1.0     # quiet after a sentence before it counts as the whole command
+WAKE_COMMAND_S = 15    # longest command after the wake word
 DEFAULT = {"stt": {"enabled": True, "model": "vosk-en", "resident": False},
            "tts": {"enabled": True, "model": "piper-en", "resident": False}}
 
@@ -54,6 +65,26 @@ def download(url, destination):
             digest.update(chunk)
             out.write(chunk)
     return digest.hexdigest()
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def wake_files():
+    """The three fixed openWakeWord files, checked against pinned digests."""
+    folder = ROOT / "models" / "wake-hey-jarvis"
+    if all((folder / name).is_file() and sha256(folder / name) == digest for name, digest in wake.FILES.items()):
+        return folder
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder.parent) as temporary:
+        for name, digest in wake.FILES.items():
+            if download(wake.RELEASE + name, Path(temporary) / name) != digest:
+                raise ValueError("Wake word model digest mismatch")
+        if folder.exists():
+            shutil.rmtree(folder)
+        shutil.copytree(temporary, folder)
+    return folder
 
 
 def model_files(kind, model):
@@ -108,14 +139,17 @@ class Engine:
         self.loading = {"stt": False, "tts": False}
         self.failure = {"stt": None, "tts": None}
         self.lock = asyncio.Lock()
+        self.wake = None            # shared wake word models, loaded by the first wake stream
+        self.wake_streams = 0
+        self.wake_lock = asyncio.Lock()
 
     def status(self):
-        return {kind: {**self.settings[kind], "loaded": self.loaded[kind],
+        return {"wake": {"loaded": self.wake is not None, "listening": self.wake_streams}, **{kind: {**self.settings[kind], "loaded": self.loaded[kind],
                        "busy": self.active[kind], "loading": self.loading[kind],
                        "error": self.failure[kind],
                        "models": [{"id": name, **{k: v for k, v in spec.items() if k in
                                   ("label", "language", "size_mb")}} for name, spec in CATALOG[kind].items()]}
-                for kind in CATALOG}
+                for kind in CATALOG}}
 
     def save(self):
         temporary = ROOT / "settings.new"
@@ -248,10 +282,13 @@ async def manage(kind: str, action: str):
 
 @app.websocket("/stream/{kind}")
 async def stream(ws: WebSocket, kind: str):
-    if not KEY or not hmac.compare_digest(ws.headers.get("x-speech-key", ""), KEY) or kind not in CATALOG:
+    if not KEY or not hmac.compare_digest(ws.headers.get("x-speech-key", ""), KEY) or (kind not in CATALOG and kind != "wake"):
         await ws.close(code=1008)
         return
     await ws.accept()
+    if kind == "wake":
+        await wake_stream(ws)
+        return
     claimed = False
     try:
         async with engine.lock:
@@ -338,3 +375,106 @@ async def synthesize(ws):
             for offset in range(0, len(audio), 16384):
                 await ws.send_bytes(audio[offset:offset + 16384])
     await ws.send_json({"type": "done"})
+
+
+async def claim_stt():
+    async with engine.lock:
+        if (not engine.settings["stt"]["enabled"] or engine.loaded["stt"] is None
+                or engine.loading["stt"] or engine.active["stt"]):
+            return False
+        engine.active["stt"] = True
+        return True
+
+
+async def wake_stream(ws):
+    """Wait for "Hey Jarvis", then recognize one command on the same stream, and wait again.
+
+    The device streams 16 kHz PCM all the time. Text "pause" makes the worker ignore it
+    (Jarvis is speaking or the pet is held) until "resume". Nothing is stored.
+    """
+    if engine.wake_streams >= WAKE_STREAMS:
+        await ws.send_json({"type": "error", "error": "Too many devices are listening for Hey Jarvis."})
+        await ws.close()
+        return
+    engine.wake_streams += 1
+    claimed = False
+    try:
+        async with engine.wake_lock:
+            if engine.wake is None:
+                try:
+                    engine.wake = await asyncio.to_thread(lambda: wake.WakeModels(wake_files()))
+                except Exception:
+                    await ws.send_json({"type": "error", "error": "Could not download/load the Hey Jarvis model. Check internet access and retry."})
+                    return
+        detector = wake.Detector(engine.wake)
+        await ws.send_json({"type": "ready", "sample_rate": 16000})
+        opened = time.monotonic()
+        paused = False
+        recognizer = None
+        while True:
+            message = await asyncio.wait_for(ws.receive(), timeout=15)
+            if message["type"] == "websocket.disconnect":
+                return
+            now = time.monotonic()
+            if message.get("text") in ("pause", "resume"):
+                paused = message["text"] == "pause"
+                if not paused:
+                    detector.reset()
+                continue
+            audio = message.get("bytes")
+            if audio is None or len(audio) > 16384 or len(audio) % 2:
+                raise ValueError("Invalid audio frame")
+            if recognizer is None:
+                if now - opened > WAKE_RENEW_S:
+                    await ws.send_json({"type": "renew"})
+                    return
+                if paused or await asyncio.to_thread(detector.push, audio) < WAKE_SCORE:
+                    continue
+                detector.reset()
+                claimed = await claim_stt()
+                if not claimed:
+                    await ws.send_json({"type": "unavailable", "error": "Speech recognition is busy or unloaded. Check Speech settings."})
+                    continue
+                import vosk
+                recognizer = vosk.KaldiRecognizer(engine.models["stt"], 16000)
+                heard, partial, woke, quiet_until = [], "", now, None
+                await ws.send_json({"type": "wake"})
+                continue
+            if await asyncio.to_thread(recognizer.AcceptWaveform, audio):
+                text = json.loads(recognizer.Result()).get("text", "")
+                partial = ""
+                if text:
+                    heard.append(text)
+                    quiet_until = now + WAKE_PAUSE_S
+                    await ws.send_json({"type": "final", "text": text})
+            else:
+                current = json.loads(recognizer.PartialResult()).get("partial", "")
+                if current != partial:
+                    partial = current
+                    await ws.send_json({"type": "partial", "text": partial})
+                if partial:
+                    quiet_until = None  # still talking
+            if ((quiet_until is not None and now >= quiet_until)
+                    or (not heard and not partial and now - woke > WAKE_SILENCE_S)
+                    or now - woke > WAKE_COMMAND_S):
+                if partial:
+                    heard.append(json.loads(recognizer.FinalResult()).get("text", ""))
+                recognizer = None
+                engine.active["stt"] = claimed = False
+                detector.reset()
+                await ws.send_json({"type": "done", "text": " ".join(t for t in heard if t).strip()})
+    except (WebSocketDisconnect, asyncio.TimeoutError):
+        pass
+    except Exception:
+        try:
+            await ws.send_json({"type": "error", "error": "Hey Jarvis listening failed. It reconnects by itself."})
+        except Exception:
+            pass
+    finally:
+        engine.wake_streams -= 1
+        if claimed:
+            engine.active["stt"] = False
+        try:
+            await ws.close()
+        except Exception:
+            pass

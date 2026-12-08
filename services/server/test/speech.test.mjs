@@ -35,9 +35,9 @@ test(`speech management and WebSocket tickets preserve authentication across bot
   assert.equal((await fetch(base+'/api/speech',{headers:auth})).status,200); assert.equal(path,'/settings');
   const ticketResponse = await fetch(base+'/api/speech/ticket',{method:'POST',headers:auth,body:'{"kind":"stt"}'});
   const { ticket } = await ticketResponse.json(); assert.equal(ticket.length,64);
-  async function upgrade(ticket, requestOrigin = origin) {
+  async function upgrade(ticket, requestOrigin = origin, kind = 'stt') {
     return new Promise(resolve => {
-      const req = http.request(base + '/api/speech/stream/stt?ticket='+ticket, { headers: {
+      const req = http.request(base + `/api/speech/stream/${kind}?ticket=`+ticket, { headers: {
         Connection:'Upgrade', Upgrade:'websocket', Origin:requestOrigin, 'Sec-WebSocket-Version':'13', 'Sec-WebSocket-Key':Buffer.alloc(16).toString('base64'),
       } });
       req.on('upgrade',(res,socket) => { socket.destroy(); resolve(res.statusCode); });
@@ -50,5 +50,10 @@ test(`speech management and WebSocket tickets preserve authentication across bot
   const next = await (await fetch(base+'/api/speech/ticket',{method:'POST',headers:auth,body:'{"kind":"stt"}'})).json();
   assert.equal(await upgrade(next.ticket,'http://evil.example'),403);
   assert.equal((await fetch(base+'/api/speech/ticket',{method:'POST',headers:auth,body:'{"kind":"shell"}'})).status,400);
+  // "Hey Jarvis" listening has its own ticket kind: a wake ticket opens only the wake stream.
+  const wake = async () => (await (await fetch(base+'/api/speech/ticket',{method:'POST',headers:auth,body:'{"kind":"wake"}'})).json()).ticket;
+  assert.equal(await upgrade(await wake(), origin, 'stt'),401);
+  assert.equal(await upgrade(await wake(), origin, 'wake'),101); assert.equal(path,'/settings');
+  assert.equal(header['x-speech-key'],token);
 });
 }

@@ -1,5 +1,6 @@
 import { ChatFiles } from './attachments.js';
 import { Speech } from './speech.js';
+import { WakeListener } from './wake.js';
 import { desktop, platform, saveDownload } from './platform.js';
 import { normalizeBackendURL, apiEndpoint } from './connection.js';
 import { eventStream as liveEvents } from './live-events.js';
@@ -60,6 +61,16 @@ submit: async text => { openPanel(); $('prompt').value = text;
  if (state.active || state.pending) { error('Jarvis is working. Your transcript is in the message box; send it when ready.'); return; }
  $('chat-form').requestSubmit();
 }, storage: { get: () => readStorage('localStorage', 'jarvis.speech.muted'), set: value => writeStorage('localStorage', 'jarvis.speech.muted', value) }});
+const wake = new WakeListener({ speech, authenticated: () => state.authenticated && state.foreground,
+  submit: text => speech.submit(text),
+  storage: { get: () => readStorage('localStorage', 'jarvis.speech.wake'), set: value => writeStorage('localStorage', 'jarvis.speech.wake', value) } });
+// Tell the dashboard while Jarvis listens or talks, so it can turn its music down.
+let audible = false;
+new MutationObserver(() => {
+  const now = ['listening', 'speaking'].some(name => $('pet').classList.contains(name));
+  if (now !== audible && parentOrigin) parent.postMessage({ type: 'jarvis:audio', active: now }, parentOrigin);
+  audible = now;
+}).observe($('pet'), { attributes: true, attributeFilter: ['class'] });
 $('pet').onclick = () => { if (speech.suppressClick) { speech.suppressClick = false; return; } speech.unlock(); openPanel($('panel').hidden); };
 $('close').onclick = () => openPanel(false);
 $('open-hero').onclick = () => openPanel();
@@ -90,7 +101,7 @@ function node(tag, text, className) { const item = document.createElement(tag); 
 function button(text, action, className = 'text-button') { const item = node('button', text, className); item.type = 'button'; item.onclick = () => run(action); return item; }
 function disconnect(clearSecret = false) {
   abortRequests(); clearTimeout(pollTimer);
-  speech.disconnect();
+  speech.disconnect(); wake.update();
   if (clearSecret) { connection.secret = ''; rememberSecret(); }
   state.authenticated = false; state.generation++; state.documentsGeneration++;
   state.events?.close(); state.events = null; state.id = null; state.snapshot = null; state.stream = ''; state.streaming = false;
@@ -111,6 +122,7 @@ async function connect() {
   $('settings-connection-status').textContent = 'Connected'; $('new-session').disabled = false; $('recent-sessions').disabled = false;
   if (!state.snapshot) renderMessages();
   notifySize();
+  wake.update();
   try { await Promise.all([status(), sessions(), speech.refresh().catch(() => {})]); }
   finally { schedulePoll(); }
 }
@@ -482,9 +494,9 @@ function setForeground(visible) {
   if (!visible) {
     clearTimeout(pollTimer); clearTimeout(chatFiles.timer); ++chatFiles.generation;
     state.events?.close(); state.events = null;
-    speech.suspend(); abortRequests();
+    speech.suspend(); abortRequests(); wake.update();
   } else if (state.authenticated) {
-    selectSession(state.id, true); run(async () => { await status(); await sessions(); await speech.refresh(); if (state.tab === 'knowledge') await documents(); });
+    wake.update(); selectSession(state.id, true); run(async () => { await status(); await sessions(); await speech.refresh(); if (state.tab === 'knowledge') await documents(); });
     schedulePoll();
   } else if (managed) { connect().catch(() => {}); }
 }

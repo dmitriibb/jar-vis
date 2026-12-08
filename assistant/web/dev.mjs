@@ -7,7 +7,7 @@ export function webServer({ serverURL, embedOrigins = [] }) {
   const target = new URL(serverURL);
   if (!['http:', 'https:'].includes(target.protocol)) throw new Error('JARVIS_SERVER_URL must be HTTP(S).');
   for (const origin of embedOrigins) if (new URL(origin).origin !== origin) throw new Error('Use exact origins in JARVIS_EMBED_ORIGINS.');
-  const assets = new Map([['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']], ['/pet.svg', ['pet.svg', 'image/svg+xml']], ['/embed.js', ['embed.js', 'text/javascript']], ...['speech.js','speech-audio.js','capture-worklet.js','attachments.js','connection.js','platform.js','live-events.js'].map(name => ['/' + name, [name, 'text/javascript']])]);
+  const assets = new Map([['/', ['index.html', 'text/html']], ['/app.js', ['app.js', 'text/javascript']], ['/style.css', ['style.css', 'text/css']], ['/pet.svg', ['pet.svg', 'image/svg+xml']], ['/embed.js', ['embed.js', 'text/javascript']], ...['speech.js','speech-audio.js','wake.js','capture-worklet.js','attachments.js','connection.js','platform.js','live-events.js'].map(name => ['/' + name, [name, 'text/javascript']])]);
   const server = http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin');
@@ -42,7 +42,7 @@ export function webServer({ serverURL, embedOrigins = [] }) {
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://jarvis.invalid');
     socket.on('error', () => socket.destroy());
-    if (!/^\/api\/speech\/stream\/(stt|tts)$/.test(url.pathname)) { socket.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
+    if (!/^\/api\/speech\/stream\/(stt|tts|wake)$/.test(url.pathname)) { socket.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
     const proxy = (target.protocol === 'https:' ? https : http).request(new URL(url.pathname + url.search, target), { headers: { ...req.headers, host: target.host } });
     let remote;
     const timer = setTimeout(() => { socket.destroy(); remote?.destroy(); }, 120000).unref();
