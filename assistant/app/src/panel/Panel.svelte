@@ -62,7 +62,7 @@
     if (except !== "tasks") tasksOpen = false;
   }
 
-  // Folder whose sessions the dropdown shows; null is the Jar-vis workspace.
+  // Folder whose sessions the dropdown shows; null is the projects folder.
   let folder = $state<string | null>(null);
   let folderInput = $state("");
   let foldersOpen = $state(false);
@@ -84,7 +84,7 @@
   }
 
   function folderName(dir: string | null): string {
-    if (!dir) return "workspace";
+    if (!dir) return "projects";
     return dir.replace(/[\/]+$/, "").split(/[\/]/).pop() || dir;
   }
 
@@ -316,13 +316,13 @@
         <div class="dropdown sessions">
           <button class="folder-bar" title="Switch folder" onclick={() => (foldersOpen = !foldersOpen)}>
             <span class="row-title">📁 {folderName(folder)} ▾</span>
-            <span class="row-sub">{folder ?? "Jar-vis workspace"}</span>
+            <span class="row-sub">{folder ?? "Projects folder"}</span>
           </button>
           <button onclick={addFolder}>📂 Switch folder…</button>
           {#if foldersOpen}
             <div class="folders">
               <p class="label">Recent folders</p>
-              <button onclick={() => pickFolder(null)}>Jar-vis workspace</button>
+              <button onclick={() => pickFolder(null)}>Projects folder</button>
               {#each recentFolders as d (d)}
                 <button onclick={() => pickFolder(d)}><span class="row-title">🕘 {folderName(d)}</span><span class="row-sub">{d}</span></button>
               {/each}
@@ -344,7 +344,7 @@
         </div>
       {/if}
       <span class="mode" class:attached={snap?.session?.mode === "attached"}>
-        {#if snap?.session?.mode === "attached"}attached: {snap.session.project}{:else}workspace{/if}
+        {#if snap?.session?.mode === "attached"}attached: {snap.session.project}{:else}projects{/if}
         {#if snap?.backend}· opencode {snap.backend.version}{:else}· offline{/if}
       </span>
     </div>

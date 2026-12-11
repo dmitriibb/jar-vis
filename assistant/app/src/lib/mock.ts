@@ -66,13 +66,13 @@ let snapshot: Snapshot = {
 };
 
 let config: Config = {
-  home: "C:/workspace/demo",
+  data_dir: "C:/workspace/jar-vis",
   wizard_done: true,
   hotkey: { key: "ControlRight", cancel_on_chord: true, suppress: false },
   audio: { input_device: "", tts_enabled: true },
   stt: { model: "base.en-q5_1", preload: true, unload_after_idle_minutes: 0, min_seconds: 0.35, max_seconds: 120, vocabulary: "opencode, Tauri, Rust" },
   tts: { voice: "piper-en_US-lessac-medium", speed: 1, max_spoken_chars: 400, unload_after_idle_minutes: 30 },
-  opencode: { url: "", autostart: true, stop_on_exit: false, binary: "", username: "opencode", password: "", workspace_dir: "", model: "", agent: "" },
+  opencode: { url: "", autostart: true, stop_on_exit: false, binary: "", username: "opencode", password: "", workspace_dir: "C:/workspace", model: "", agent: "" },
   persona: { active: "jarvis", pet: "default" },
   attach: { override_agent: "" },
   openchamber: { url: "", app_path: "" },
@@ -118,8 +118,11 @@ export function install() {
         case "get_config":
           return config;
         case "save_config":
-          config = args.config as Config;
+          config = { ...(args.config as Config), data_dir: config.data_dir };
           set({ petMicButton: config.ui.pet_mic_button });
+          return config;
+        case "set_data_dir":
+          config = { ...config, data_dir: String(args.path), home: undefined };
           return config;
         case "pet_ptt_down":
           set({ state: "listening" });
@@ -174,7 +177,7 @@ export function install() {
             { id: "ses_mock456", title: "Deploy watch", directory: "C:/workspace/demo/sessions", agent: "jarvis", updated: now - 7_200_000 },
           ];
         case "wizard_info":
-          return { suggestedHome: "C:/workspace/demo/jar-vis", defaultHotkey: "ControlRight", platform: "windows", accessibility: true, devBuild: true };
+          return { suggestedDataDir: "C:/workspace/jar-vis", suggestedProjectsDir: "C:/workspace", defaultHotkey: "ControlRight", platform: "windows", accessibility: true, devBuild: true };
         case "connection_test":
           return { connected: true, info: snapshot.backend, binary: "C:/tools/opencode.cmd", error: null };
         case "send_text":

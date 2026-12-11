@@ -34,6 +34,7 @@ Silicon) for every push and pull request, plus the Web, Server and Knowledge tes
 | Date | Platform | Toolchain | Result |
 |---|---|---|---|
 | 2026-12-11 | Windows 11 x64 | rustc 1.100.1, LLVM 20.1.8, CMake 4.4.4, Visual Studio 2026, Node 24, OpenCode 2.5.1 | `cargo test --lib` 79 passed. `opencode_round_trip`, `speech_round_trip` and `whisper_handles_silence` passed. `npm run check` 0 errors. `tauri dev` starts and connects to OpenCode. Physical push-to-talk voice round trip works. |
+| 2026-12-11 | Windows 11 x64 | same, after P1 | `cargo test --lib` 91 passed. Live `opencode_round_trip` with the global `jarvis` agent passed. Physical voice check: a new session starts in the projects folder with `jarvis`, and "Note that …" writes the data folder's `notes/` without a permission prompt. |
 
 ## Manual checklist
 
@@ -94,7 +95,21 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
 - [ ] Switching `base.en` to `small.en` downloads it and swaps it without a restart.
 - [ ] Cancelling a download leaves no `.part` file behind.
 - [ ] Switching personality changes the agent of the current session, the voice and the pet.
-- [ ] Editing a file in `assistant/agents` and pressing Re-sync changes the agent's behaviour.
+- [ ] Putting `<name>.md` in the data folder's `agents/` and pressing Re-sync changes the agent's behaviour. In a dev
+      build, editing `assistant/agents` and pressing Re-sync does too.
+
+### Data and projects folders
+
+- [x] A fresh install, or an upgrade from a v1 config with `home`, opens the wizard at Folders. An upgrade copies the
+      models and notes and removes the generated agents from the old `sessions/.opencode/agents`.
+- [ ] A folder inside the Jar-vis source checkout is refused as data folder.
+- [ ] `opencode debug agents` run in the projects folder lists `jarvis`, and `~/.config/opencode/jarvis-managed.json`
+      lists exactly the files Jar-vis installed. Your own agents and skills there are untouched.
+- [x] A new voice session starts in the projects folder with the `jarvis` agent.
+- [x] "Note that …" writes to the data folder's `notes/` without a permission prompt.
+- [ ] Settings → General → Move to… an empty folder copies everything, switches, and keeps the old folder. A non-empty
+      folder is refused. Notes and models work from the new place.
+- [x] Changing the projects folder, model or agent does not reconnect to opencode.
 
 ### Attach mode
 

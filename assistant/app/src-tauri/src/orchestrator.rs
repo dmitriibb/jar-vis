@@ -566,8 +566,22 @@ impl Orchestrator {
     }
 
     fn voice_prompt(&self, session: &SessionRef, body: &str) -> String {
+        let cfg = self.cfg();
+        // A Jar-vis personality carries the voice and scheduling rules in its own
+        // prompt. Asking it to load a skill as well made it skip the real work
+        // (a "note that…" got a "Noted" with no note written).
+        let own_agent = !self.app.state.lock().attached
+            && self
+                .session
+                .as_ref()
+                .filter(|s| s.id == session.id)
+                .and_then(|s| s.agent.clone())
+                .is_some_and(|agent| personas::list(&cfg).iter().any(|p| p.name == agent));
+        if own_agent {
+            return format!("{}{body}", personas::own_agent_prefix());
+        }
         let first = !self.voice_sessions.contains(&session.id);
-        format!("{}{body}", personas::session_prefix(&self.cfg(), first))
+        format!("{}{body}", personas::session_prefix(&cfg, first))
     }
 
     async fn set_agent(&mut self, agent: &str) -> Result<()> {
@@ -677,7 +691,7 @@ impl Orchestrator {
     // ---- sessions ---------------------------------------------------------
 
     async fn ensure_session(&mut self) -> Result<SessionRef> {
-        if let Some(current) = self.current() {
+        if let Some(current) = self.current().filter(|c| self.in_workspace_or_attached(c)) {
             if self.session_verified {
                 return Ok(current);
             }
@@ -689,6 +703,21 @@ impl Orchestrator {
             tracing::info!("session {} no longer exists", current.id);
         }
         self.create_workspace_session().await
+    }
+
+    /// A session of our own that lives outside the projects folder is left over
+    /// from an older folder (v1 `sessions/`, or before the folder was changed):
+    /// the next turn starts a new one instead of continuing there.
+    fn in_workspace_or_attached(&self, session: &SessionRef) -> bool {
+        if self.app.state.lock().attached || same_dir(&session.directory, &self.cfg().workspace_dir()) {
+            return true;
+        }
+        tracing::info!(
+            "session {} is in {}, outside the projects folder: starting a new one",
+            session.id,
+            session.directory.display()
+        );
+        false
     }
 
     async fn create_workspace_session(&mut self) -> Result<SessionRef> {
@@ -1135,12 +1164,13 @@ impl Orchestrator {
 
     async fn sync_personas(&mut self, force_reload: bool) {
         let cfg = self.cfg();
-        if cfg.home.trim().is_empty() {
+        if !cfg.has_data_dir() {
             return;
         }
+        let target = crate::backend::opencode::server::opencode_config_dir();
         let report = match tokio::task::spawn_blocking({
             let cfg = cfg.clone();
-            move || personas::ensure_home(&cfg.home_dir()).and_then(|_| personas::sync(&cfg))
+            move || personas::ensure_data_dir(&cfg.data_dir()).and_then(|_| personas::sync(&cfg, &target))
         })
         .await
         {
@@ -1154,15 +1184,26 @@ impl Orchestrator {
         if !self.connected {
             return;
         }
-        let dir = cfg.workspace_dir();
-        // opencode caches agents per directory. Reload when files changed, or when
-        // the active personality is not registered yet.
-        let known = self.backend().list_agents(&dir).await.unwrap_or_default();
-        let missing = report.agents.iter().any(|a| !known.contains(a));
-        if report.changed || missing || force_reload {
-            if self.turn_active && !self.app.state.lock().attached {
-                tracing::info!("skipping the opencode reload while a turn is running");
-                return;
+        // opencode caches agents and skills per directory. Reload the projects folder
+        // and the current session's folder when files changed, or when the active
+        // personality is not registered there yet. Other folders pick the change up
+        // when opencode next loads them.
+        let mut dirs = vec![cfg.workspace_dir()];
+        if let Some(current) = self.current() {
+            if !dirs.iter().any(|d| same_dir(d, &current.directory)) {
+                dirs.push(current.directory);
+            }
+        }
+        for dir in dirs {
+            let known = self.backend().list_agents(&dir).await.unwrap_or_default();
+            let missing = report.agents.iter().any(|a| !known.contains(a));
+            if !(report.changed || missing || force_reload) {
+                continue;
+            }
+            let busy_here = self.turn_active && self.current().is_some_and(|s| same_dir(&s.directory, &dir));
+            if busy_here {
+                tracing::info!("skipping the opencode reload of {} while a turn is running", dir.display());
+                continue;
             }
             match self.backend().reload(&dir).await {
                 Ok(()) => tracing::info!("asked opencode to reload {}", dir.display()),
@@ -1188,7 +1229,7 @@ impl Orchestrator {
             self.app.stt.unload();
             self.preload_stt();
         }
-        if cfg.home != old.home || cfg.opencode.workspace_dir != old.opencode.workspace_dir {
+        if cfg.data_dir != old.data_dir || cfg.opencode.workspace_dir != old.opencode.workspace_dir {
             self.sync_personas(true).await;
         }
         if cfg.persona.active != old.persona.active {

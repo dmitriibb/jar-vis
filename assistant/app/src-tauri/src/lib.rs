@@ -3,8 +3,10 @@
 pub mod app;
 pub mod audio;
 pub mod backend;
+pub mod bundled;
 pub mod commands;
 pub mod config;
+pub mod datadir;
 pub mod hotkey;
 pub mod ipc;
 pub mod launch;
@@ -62,9 +64,9 @@ fn init_logging(level: &str) -> Option<WorkerGuard> {
 
 fn setup(handle: &tauri::AppHandle, loaded: config::Loaded) -> anyhow::Result<()> {
     let cfg = loaded.config;
-    if !cfg.home.trim().is_empty() {
-        if let Err(e) = personas::ensure_home(&cfg.home_dir()) {
-            tracing::warn!("could not prepare the home folder: {e:#}");
+    if cfg.has_data_dir() {
+        if let Err(e) = personas::ensure_data_dir(&cfg.data_dir()) {
+            tracing::warn!("could not prepare the data folder: {e:#}");
         }
     }
 
@@ -103,7 +105,8 @@ fn setup(handle: &tauri::AppHandle, loaded: config::Loaded) -> anyhow::Result<()
     if app.state.lock().panel_visible {
         windows::show_panel(&app);
     }
-    if !cfg.wizard_done {
+    // The wizard also asks for a data folder after an upgrade from v1, which had none.
+    if !cfg.wizard_done || !cfg.has_data_dir() {
         windows::open_settings(handle, "wizard");
     }
     for warning in loaded.warnings {
@@ -138,6 +141,7 @@ pub fn run() {
             ipc::get_snapshot,
             ipc::get_config,
             ipc::save_config,
+            ipc::set_data_dir,
             ipc::reset_config,
             ipc::set_personality,
             ipc::set_muted,

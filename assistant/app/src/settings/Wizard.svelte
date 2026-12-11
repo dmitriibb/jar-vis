@@ -1,5 +1,6 @@
 <script lang="ts">
-  // First-run setup: home folder, opencode, permissions, key, models, a test.
+  // First-run setup: folders, opencode, permissions, key, models, a test. After an
+  // upgrade from v1, which had no data folder, only the folders are asked for.
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -10,11 +11,16 @@
 
   let { config = $bindable(), snap, ondone }: { config: Config; snap: Snapshot | null; ondone: () => void } = $props();
 
-  const STEPS = ["Home folder", "opencode", "Permissions", "Push-to-talk key", "Speech models", "Try it", "Done"];
+  const ALL_STEPS = ["Folders", "opencode", "Permissions", "Push-to-talk key", "Speech models", "Try it", "Done"];
+  const upgrade = config.wizard_done && !config.data_dir;
+  const STEPS = upgrade ? ["Folders", "Done"] : ALL_STEPS;
 
   let step = $state(0);
-  // Saving a home folder creates it, so the choice is only applied on Next.
-  let home = $state("");
+  // Choosing a data folder creates it, so the choice is only applied on Next.
+  let dataDir = $state("");
+  let projectsDir = $state("");
+  let folderError = $state("");
+  let applying = $state(false);
   let info = $state<WizardInfo | null>(null);
   let connection = $state<ConnectionInfo | null>(null);
   let checking = $state(false);
@@ -27,7 +33,8 @@
 
   onMount(async () => {
     info = await api.wizardInfo();
-    home = config.home || info.suggestedHome;
+    dataDir = config.data_dir || info.suggestedDataDir;
+    projectsDir = config.opencode.workspace_dir || info.suggestedProjectsDir;
     if (!config.hotkey.key) config.hotkey.key = info.defaultHotkey;
     refreshModels();
   });
@@ -51,13 +58,33 @@
     if (config.audio.tts_enabled && !installed(config.tts.voice)) api.downloadModel(config.tts.voice).catch(() => {});
   }
 
-  async function browseHome() {
+  async function browseFolder(apply: (path: string) => void) {
     const picked = await open({ directory: true, multiple: false });
-    if (typeof picked === "string") home = picked;
+    if (typeof picked === "string") apply(picked);
   }
 
-  function go(next: number) {
-    if (STEPS[step] === "Home folder" && home.trim()) config.home = home.trim();
+  /** Create or adopt the data folder, and set the projects folder. */
+  async function applyFolders(): Promise<boolean> {
+    folderError = "";
+    applying = true;
+    try {
+      if (dataDir.trim() !== config.data_dir) {
+        const applied = await api.setDataDir(dataDir.trim(), "use");
+        config.data_dir = applied.data_dir;
+        config.home = applied.home;
+      }
+      config.opencode.workspace_dir = projectsDir.trim();
+      return true;
+    } catch (e) {
+      folderError = String(e);
+      return false;
+    } finally {
+      applying = false;
+    }
+  }
+
+  async function go(next: number) {
+    if (STEPS[step] === "Folders" && next > step && !(await applyFolders())) return;
     step = next;
     if (STEPS[next] === "opencode" && !connection) checkOpencode();
     if (STEPS[next] === "Permissions") recheckPermissions();
@@ -65,7 +92,10 @@
   }
 
   async function finish() {
-    if (!config.home && home.trim()) config.home = home.trim();
+    if (!config.data_dir && dataDir.trim() && !(await applyFolders())) {
+      step = 0;
+      return;
+    }
     config.wizard_done = true;
     // Give the auto-save in Settings a moment to land before the window closes.
     await new Promise((r) => setTimeout(r, 700));
@@ -85,16 +115,27 @@
   </aside>
 
   <section>
-    {#if STEPS[step] === "Home folder"}
-      <h2>Choose the Jar-vis home folder</h2>
-      <p>
-        Jar-vis keeps its personalities, skills, pets and speech models in one folder. It is created with defaults if
-        it is empty.
+    {#if STEPS[step] === "Folders"}
+      <h2>Choose your folders</h2>
+      {#if upgrade}
+        <p>This version keeps Jar-vis's own files in a data folder of their own. Speech models and notes from the old home folder are copied over.</p>
+      {/if}
+      <h3>Data folder</h3>
+      <p class="muted">
+        Where Jar-vis keeps its notes, speech models, your personality overrides and, later, its memory. It is created
+        if it does not exist, and can be moved later in Settings. It must be outside the Jar-vis source code.
       </p>
       <div class="inline">
-        <input type="text" bind:value={home} />
-        <button onclick={browseHome}>Browse…</button>
+        <input type="text" bind:value={dataDir} />
+        <button onclick={() => browseFolder((p) => (dataDir = p))}>Browse…</button>
       </div>
+      <h3>Projects folder</h3>
+      <p class="muted">New voice sessions start here, usually the folder where your repositories are cloned.</p>
+      <div class="inline">
+        <input type="text" bind:value={projectsDir} />
+        <button onclick={() => browseFolder((p) => (projectsDir = p))}>Browse…</button>
+      </div>
+      {#if folderError}<p class="error">{folderError}</p>{/if}
     {:else if STEPS[step] === "opencode"}
       <h2>Connect to opencode</h2>
       <p>
@@ -216,7 +257,7 @@
       <div class="spacer"></div>
       {#if step < STEPS.length - 1}
         <button class="ghost" onclick={finish}>Skip setup</button>
-        <button class="primary" disabled={STEPS[step] === "Home folder" && !home.trim()} onclick={() => go(step + 1)}>Next</button>
+        <button class="primary" disabled={applying || (STEPS[step] === "Folders" && (!dataDir.trim() || !projectsDir.trim()))} onclick={() => go(step + 1)}>Next</button>
       {:else}
         <button class="primary" onclick={finish}>Finish</button>
       {/if}

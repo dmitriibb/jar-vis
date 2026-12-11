@@ -20,27 +20,34 @@ npm ci
 npm run tauri dev
 ```
 
-Use `npm run bundle:windows` for Windows installers and their speech DLLs. From the repository root, `powershell -NoProfile -File .\assistant\app\copy-release.ps1` copies an existing build into `assistant/app/release-app/`. The standalone copy uses the same configured home folder and runtime settings.
+Use `npm run bundle:windows` for Windows installers and their speech DLLs. From the repository root, `powershell -NoProfile -File .\assistant\app\copy-release.ps1` copies an existing build into `assistant/app/release-app/`. The standalone copy uses the same configured data folder and runtime settings.
 
 For development without native speech dependencies, use `npm run tauri dev -- --no-default-features`. Frontend-only work can use `npm run dev` and open `/pet.html`, `/panel.html`, or `/settings.html` at `http://localhost:1420`.
 
 ### Using Desktop
 
-- First launch sets up the home folder, OpenCode, permissions, a push-to-talk key, and speech models. The default hotkey is Right Ctrl on Windows and Right Command on macOS.
+- First launch sets up the data and projects folders, OpenCode, permissions, a push-to-talk key, and speech models. The default hotkey is Right Ctrl on Windows and Right Command on macOS.
 - Hold the hotkey to record. A second key cancels the recording. Holding the hotkey while Jar-vis speaks interrupts playback. Typed prompts use the same session.
 - Click the pet to show or hide the panel, double-click to repeat the last reply, and right-click for the menu. The panel switches sessions, models, and eligible OpenCode agents. Resolve permission prompts in the panel or by voice.
 - Whole-utterance commands include “stop,” “mute,” “unmute,” and “repeat.” “Start new session” can be followed by the first prompt. While a turn is active, a new recording queues a prompt.
 - Desktop can schedule one-off and repeating prompts in the session that requested them. It must be running to execute them. A missed run fires once when the app returns. Repeating tasks default to 24 hours, and a scheduled response cannot create more tasks. See the [scheduling rules](assistant/agents/_schedule-rules.md).
 
-Desktop finds the OpenCode background service through `~/.local/state/opencode/service.json`. Settings → OpenCode can start or test the service and configure another instance. Settings → Sessions attaches to an existing OpenCode session in its own project. Use the panel or tray menu to open it in OpenCode Web, the TUI, or a configured OpenChamber. OpenCode owns transcripts. The [sessions directory](sessions/README.md) is the default working folder.
+Desktop finds the OpenCode background service through `~/.local/state/opencode/service.json`. Settings → OpenCode can start or test the service and configure another instance. Settings → Sessions attaches to an existing OpenCode session in its own project. Use the panel or tray menu to open it in OpenCode Web, the TUI, or a configured OpenChamber. OpenCode owns transcripts.
 
 Desktop settings live in `%APPDATA%\jarvis\config.toml` on Windows and `~/Library/Application Support/jarvis/config.toml` on macOS. Settings → Advanced opens config and logs. If a global key fails on Windows, check whether an elevated app is focused. On macOS, check Accessibility permissions. If OpenCode shows offline, use `opencode service status`.
 
+### Folders
+
+- **Data folder:** Jar-vis's own files: notes, speech models, personality overrides and pets. Choose it in the first-launch wizard; Settings → General can move it (copy, check, switch) or switch to another one. It must be outside this repository, and its `README.md` describes the layout.
+- **Projects folder:** new voice sessions start here, usually where your repositories are cloned.
+
 ### Personalities, skills, and speech models
 
-- `assistant/agents/<name>.md` holds a personality and its voice and pet preferences. Desktop applies [voice reply rules](assistant/agents/_voice-rules.md) and can ask the selected agent to load the [session skill](assistant/skills/jarvis-session/SKILL.md) when installed under `~/.agents/skills/`.
-- Add skills under `assistant/skills/`. For a custom pet, add `assistant/pets/<name>/pet.json` with `name`, `size`, and `states`. Each state uses a `src` image. A horizontal sprite sheet also specifies `frames` and `fps`. Missing states fall back to `idle`.
-- Startup or Re-sync regenerates the workspace OpenCode configuration. Keep edits in the source folders or choose an existing workspace in the app.
+- The bundled personalities are `assistant/agents/<name>.md`, with their voice and pet preferences. `jarvis` is the default: a local work assistant for quick lookups beside OpenCode. Desktop appends the [voice reply rules](assistant/agents/_voice-rules.md) and [scheduling rules](assistant/agents/_schedule-rules.md).
+- Bundled skills are under `assistant/skills/`. In personality and skill files, `{{data_dir}}`, `{{notes_dir}}` and `{{projects_dir}}` are replaced with this machine's folders.
+- Startup and Re-sync install the personalities and skills into OpenCode's global config (`~/.config/opencode/agents` and `skills`), so they work in every folder and in OpenChamber. Jar-vis records what it wrote in `jarvis-managed.json` there, and never overwrites or removes other files.
+- To change a personality or skill, or add one, put it in the data folder's `agents/` or `skills/` and press Re-sync. A dev build reads the bundled files from the checkout, so edits there apply on Re-sync without a rebuild.
+- For a custom pet, add `pets/<name>/pet.json` in the data folder with `name`, `size`, and `states`. Each state uses a `src` image. A horizontal sprite sheet also specifies `frames` and `fps`. Missing states fall back to `idle`.
 - Change input and output models in Settings. Desktop checks downloaded models against their checksums and can unload idle speech engines.
 
 ## Web, Server, and Light

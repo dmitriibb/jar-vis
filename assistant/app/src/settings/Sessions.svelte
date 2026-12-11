@@ -86,7 +86,7 @@
 <h3>Attach to an existing session</h3>
 <p class="muted">
   Talk to a session from any project. Jar-vis keeps that session's agent and adds a short note to each message so
-  answers stay speakable. Detach to return to the Jar-vis workspace.
+  answers stay speakable. Detach to return to the projects folder.
 </p>
 <div class="row">
   <select bind:value={projectId}>

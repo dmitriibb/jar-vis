@@ -47,11 +47,20 @@ pub fn save_config(app: Shared, config: Config) -> CmdResult<Config> {
 }
 
 pub fn apply_config(app: &Arc<App>, mut new: Config) -> Result<Config> {
+    // The data folder changes only through `set_data_dir`, which copies and migrates.
+    // A settings window with an older copy of the config must not undo that.
+    {
+        let current = app.config.read();
+        new.data_dir = current.data_dir.clone();
+        new.home = current.home.clone();
+    }
+    store_config(app, new)
+}
+
+/// Validate, save and announce a config, data folder included.
+fn store_config(app: &Arc<App>, mut new: Config) -> Result<Config> {
     for warning in new.validate() {
         app.toast(ToastLevel::Warn, warning);
-    }
-    if !new.home.trim().is_empty() {
-        personas::ensure_home(&new.home_dir())?;
     }
     config::save(&new)?;
     let old = std::mem::replace(&mut *app.config.write(), new.clone());
@@ -67,12 +76,36 @@ pub fn reset_config(app: Shared) -> CmdResult<Config> {
     let current = app.config.read().clone();
     // Keep what the wizard established, reset everything else.
     let fresh = Config {
+        data_dir: current.data_dir,
         home: current.home,
         wizard_done: current.wizard_done,
         hotkey: config::HotkeyCfg { key: current.hotkey.key, ..Default::default() },
         ..Default::default()
     };
     apply_config(&app, fresh).map_err(err)
+}
+
+/// Point Jar-vis at a data folder. `mode` is `use` (switch to the folder, creating it
+/// if needed) or `move` (copy the current data folder there first, then switch).
+#[tauri::command]
+pub async fn set_data_dir(app: Shared<'_>, path: String, mode: String) -> CmdResult<Config> {
+    let app = app.inner().clone();
+    let current = app.config.read().clone();
+    let dest = std::path::PathBuf::from(path.trim());
+    let new = tauri::async_runtime::spawn_blocking(move || match mode.as_str() {
+        "use" => crate::datadir::use_dir(&current, &dest),
+        "move" => crate::datadir::move_to(&current, &dest).map(|(config, stats)| {
+            tracing::info!("moved the data folder to {} ({} files)", dest.display(), stats.files);
+            config
+        }),
+        other => Err(anyhow::anyhow!("unknown mode \"{other}\"")),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(err)?;
+    let saved = store_config(&app, new).map_err(err)?;
+    app.toast(ToastLevel::Info, format!("Data folder: {}", saved.data_dir));
+    Ok(saved)
 }
 
 pub fn apply_personality(app: &Arc<App>, name: &str) {
@@ -428,13 +461,13 @@ pub fn open_settings(app: Shared, tab: Option<String>) {
     windows::open_settings(&app.handle, tab.as_deref().unwrap_or("general"));
 }
 
-/// `what` is `logs`, `config` or `home`.
+/// `what` is `logs`, `config` or `data`.
 #[tauri::command]
 pub fn open_path(app: Shared, what: String) -> CmdResult<()> {
     let path = match what.as_str() {
         "logs" => config::log_dir(),
         "config" => config::config_path(),
-        "home" => app.config.read().home_dir(),
+        "data" => app.config.read().data_dir(),
         other => return Err(format!("unknown path \"{other}\"")),
     };
     app.handle.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
@@ -466,7 +499,8 @@ pub async fn connection_test(app: Shared<'_>) -> CmdResult<ConnectionInfo> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WizardInfo {
-    suggested_home: String,
+    suggested_data_dir: String,
+    suggested_projects_dir: String,
     default_hotkey: String,
     platform: &'static str,
     /// macOS only: whether Jar-vis may observe global key events.
@@ -476,13 +510,13 @@ pub struct WizardInfo {
 
 #[tauri::command]
 pub fn wizard_info(app: Shared) -> WizardInfo {
-    let home = app.config.read().home.clone();
+    let cfg = app.config.read().clone();
+    let or = |value: &str, fallback: std::path::PathBuf| {
+        if value.trim().is_empty() { fallback.to_string_lossy().into_owned() } else { value.to_string() }
+    };
     WizardInfo {
-        suggested_home: if home.trim().is_empty() {
-            config::suggested_home().to_string_lossy().into_owned()
-        } else {
-            home
-        },
+        suggested_data_dir: or(&cfg.data_dir, config::suggested_data_dir()),
+        suggested_projects_dir: or(&cfg.opencode.workspace_dir, config::suggested_projects_dir()),
         default_hotkey: config::default_hotkey().to_string(),
         platform: std::env::consts::OS,
         accessibility: accessibility_granted(),

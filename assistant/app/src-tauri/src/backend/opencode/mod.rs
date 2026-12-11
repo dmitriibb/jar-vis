@@ -66,11 +66,19 @@ impl OpenCodeBackend {
 
     /// Apply new settings and reconnect with them.
     pub fn reconfigure(&self, cfg: OpencodeCfg) {
-        let changed = *self.cfg.read() != cfg;
-        if changed {
-            *self.cfg.write() = cfg;
+        let old = self.cfg.read().clone();
+        if old == cfg {
+            return;
+        }
+        // Only settings that decide which server to reach and how warrant a
+        // reconnect; the projects folder, model or agent do not.
+        let reconnect = (&old.url, &old.username, &old.password, &old.binary)
+            != (&cfg.url, &cfg.username, &cfg.password, &cfg.binary);
+        *self.cfg.write() = cfg;
+        if reconnect {
             *self.conn.write() = None;
         }
+        // Retry at once when offline, e.g. after autostart was switched on.
         self.wake.notify_waiters();
     }
 

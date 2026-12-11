@@ -1,15 +1,35 @@
 # Jarvis Desktop v2: a local work assistant on Windows and macOS
 
-Date: 2026-12-11. Status: P0 in progress.
+Date: 2026-12-11. Status: P0 and P1 done on Windows; macOS CI waits for the first push.
 
-- **Done on Windows:**
+- **P1 done on Windows:**
+  - Data and projects folders, including the v1 upgrade.
+  - Move/Switch in Settings.
+  - Agents and skills installed globally into `~/.config/opencode`, tracked by `jarvis-managed.json`.
+  - The rewritten `jarvis` agent.
+  - 91 unit tests pass.
+  - The live OpenCode test creates its session with the global `jarvis` agent.
+  - Physical voice check in the projects folder: "Note that …" writes `notes/YYYY-MM-DD.md` with no permission prompt.
+- **P1 fixes found in the voice check:**
+  - A saved session outside the projects folder (the v1 `sessions/` folder) is replaced by a new one on the next turn.
+  - OpenCode matches paths inside the session folder in relative form, so absolute permission patterns under the
+    projects folder get a relative twin.
+  - Every voice message carries a `Local time:` line, because the model has no clock.
+  - Jar-vis personalities get only that line, not the "load the jarvis-session skill" request, which made the model skip
+    the actual work.
+  - OpenAI models get a `patch` tool instead of `edit`/`write`, so the note instructions name `patch`. Naming only
+    `edit`/`write` made the model decide it could not write.
+- **P1 open:** moving the data folder by command line is deferred to the P6 installer.
+- **P0 done on Windows:**
   - The prerequisites step of `scripts/install-desktop-windows.ps1`, plus the doctor script.
   - Toolchain installed by that script, with LLVM pinned to 20.x.
   - `cargo test --lib` (79 tests) and `npm run check` pass.
   - The live OpenCode round trip passes against OpenCode 2.5.1, with no API drift.
   - `tauri dev` connects to OpenCode.
   - The live speech tests and a physical voice round trip pass.
-- **Not yet confirmed:** the first CI run, which is the macOS build check. CI is written but not pushed. The Desktop v1 design record is [docs/PLAN.md](docs/PLAN.md).
+- **P0 open:** the first CI run, which is the macOS build check. CI is written but not pushed.
+
+The Desktop v1 design record is [docs/PLAN.md](docs/PLAN.md).
 
 ## 1. Goal
 

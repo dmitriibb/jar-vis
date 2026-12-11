@@ -92,7 +92,10 @@ export interface Toast {
 }
 
 export interface Config {
-  home: string;
+  /** The Jar-vis data folder. Change it with `api.setDataDir`, not by saving the config. */
+  data_dir: string;
+  /** v1 home folder, kept only until it has been migrated. */
+  home?: string;
   wizard_done: boolean;
   hotkey: { key: string; cancel_on_chord: boolean; suppress: boolean };
   audio: { input_device: string; tts_enabled: boolean };
@@ -211,7 +214,8 @@ export interface ConnectionInfo {
 }
 
 export interface WizardInfo {
-  suggestedHome: string;
+  suggestedDataDir: string;
+  suggestedProjectsDir: string;
   defaultHotkey: string;
   platform: string;
   accessibility: boolean;

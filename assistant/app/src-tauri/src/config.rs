@@ -1,4 +1,4 @@
-//! `config.toml`: load, validate, save, and locate the Jar-vis home folder.
+//! `config.toml`: load, validate, save, and locate the Jar-vis data folder.
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +8,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
-    /// Jar-vis home (the folder that holds `assistant/`, `sessions/`, `models/`).
+    /// The Jar-vis data folder: notes, models, personality overrides, pets and
+    /// (later) the memory database. Empty until the user has chosen one.
+    pub data_dir: String,
+    /// v1 home folder (`assistant/`, `sessions/`, `models/`). Only read to migrate
+    /// models and notes into the data folder, then cleared.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub home: String,
     /// Set once the first-run wizard has been completed.
     pub wizard_done: bool,
@@ -125,7 +130,7 @@ pub struct OpencodeCfg {
     pub username: String,
     /// Only used together with an explicit `url`.
     pub password: String,
-    /// Empty means `<home>/sessions`.
+    /// The projects folder: new voice sessions start here. Empty means the data folder.
     pub workspace_dir: String,
     /// Model for Jar-vis sessions as `provider/id`. Empty uses opencode's default.
     pub model: String,
@@ -235,7 +240,7 @@ impl Default for UiCfg {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ModelsCfg {
-    /// Empty means `<home>/models`.
+    /// Empty means `<data>/models`.
     pub dir: String,
 }
 
@@ -252,36 +257,47 @@ impl Default for LogCfg {
 }
 
 impl Config {
-    pub fn home_dir(&self) -> PathBuf {
-        PathBuf::from(&self.home)
+    pub fn has_data_dir(&self) -> bool {
+        !self.data_dir.trim().is_empty()
     }
 
+    pub fn data_dir(&self) -> PathBuf {
+        PathBuf::from(self.data_dir.trim())
+    }
+
+    /// The projects folder, where new voice sessions start.
     pub fn workspace_dir(&self) -> PathBuf {
         if self.opencode.workspace_dir.trim().is_empty() {
-            self.home_dir().join("sessions")
+            self.data_dir()
         } else {
-            PathBuf::from(&self.opencode.workspace_dir)
+            PathBuf::from(self.opencode.workspace_dir.trim())
         }
     }
 
     pub fn models_dir(&self) -> PathBuf {
         if self.models.dir.trim().is_empty() {
-            self.home_dir().join("models")
+            self.data_dir().join("models")
         } else {
-            PathBuf::from(&self.models.dir)
+            PathBuf::from(self.models.dir.trim())
         }
     }
 
-    pub fn agents_dir(&self) -> PathBuf {
-        self.home_dir().join("assistant").join("agents")
+    pub fn notes_dir(&self) -> PathBuf {
+        self.data_dir().join("notes")
     }
 
+    /// Personality overrides; the bundled personalities apply otherwise.
+    pub fn agents_dir(&self) -> PathBuf {
+        self.data_dir().join("agents")
+    }
+
+    /// Extra skills and skill overrides.
     pub fn skills_dir(&self) -> PathBuf {
-        self.home_dir().join("assistant").join("skills")
+        self.data_dir().join("skills")
     }
 
     pub fn pets_dir(&self) -> PathBuf {
-        self.home_dir().join("assistant").join("pets")
+        self.data_dir().join("pets")
     }
 
     /// Clamp out-of-range values back to their defaults. Returns one message per fix.
@@ -378,11 +394,6 @@ pub fn load_from(path: &Path) -> Loaded {
         }
     };
     warnings.extend(config.validate());
-    if config.home.trim().is_empty() {
-        if let Some(home) = detect_home() {
-            config.home = home.to_string_lossy().into_owned();
-        }
-    }
     if created {
         if let Err(e) = save_to(&config, path) {
             warnings.push(format!("could not write config.toml: {e}"));
@@ -411,9 +422,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// In a dev checkout the home is the repo root: walk up from the executable and
-/// the working directory until a folder containing `assistant/agents` is found.
-pub fn detect_home() -> Option<PathBuf> {
+/// The repository root of a dev checkout: walk up from the working directory and
+/// the executable until a folder containing `assistant/agents` is found.
+pub fn detect_repo() -> Option<PathBuf> {
     let mut starts = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
         starts.push(cwd);
@@ -435,11 +446,34 @@ pub fn detect_home() -> Option<PathBuf> {
     None
 }
 
-/// Where the wizard suggests creating the home in an installed build.
-pub fn suggested_home() -> PathBuf {
-    directories::BaseDirs::new()
-        .map(|b| b.home_dir().join("jar-vis"))
-        .unwrap_or_else(|| PathBuf::from("jar-vis"))
+/// The folder where the user keeps repositories, if one of the usual ones exists.
+pub fn suggested_projects_dir() -> PathBuf {
+    let home = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf());
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(home) = &home {
+        candidates.push(home.join("projects"));
+        candidates.push(home.join("Projects"));
+    }
+    if cfg!(windows) {
+        candidates.push(PathBuf::from(r"C:\projects"));
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_dir())
+        .or(home)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// `<projects>/jar-vis`, next to the user's repositories, unless the Jar-vis source
+/// checkout already lives there.
+pub fn suggested_data_dir() -> PathBuf {
+    let projects = suggested_projects_dir();
+    let dir = projects.join("jar-vis");
+    if crate::datadir::is_checkout(&dir) {
+        projects.join("jar-vis-data")
+    } else {
+        dir
+    }
 }
 
 #[cfg(test)]
@@ -480,9 +514,24 @@ mod tests {
     #[test]
     fn derived_dirs() {
         let mut c = Config::default();
-        c.home = "/x/jar-vis".into();
-        assert_eq!(c.workspace_dir(), PathBuf::from("/x/jar-vis").join("sessions"));
-        c.opencode.workspace_dir = "/y/ws".into();
-        assert_eq!(c.workspace_dir(), PathBuf::from("/y/ws"));
+        assert!(!c.has_data_dir());
+        c.data_dir = "/x/jar-vis".into();
+        assert!(c.has_data_dir());
+        assert_eq!(c.workspace_dir(), PathBuf::from("/x/jar-vis"));
+        assert_eq!(c.models_dir(), PathBuf::from("/x/jar-vis").join("models"));
+        assert_eq!(c.notes_dir(), PathBuf::from("/x/jar-vis").join("notes"));
+        assert_eq!(c.agents_dir(), PathBuf::from("/x/jar-vis").join("agents"));
+        c.opencode.workspace_dir = "/y/projects".into();
+        assert_eq!(c.workspace_dir(), PathBuf::from("/y/projects"));
+    }
+
+    #[test]
+    fn v1_home_is_read_but_not_written_once_cleared() {
+        let c: Config = toml::from_str("home = \"/old/home\"\n").unwrap();
+        assert_eq!(c.home, "/old/home");
+        assert!(!c.has_data_dir());
+        let mut c = c;
+        c.home.clear();
+        assert!(!toml::to_string_pretty(&c).unwrap().contains("home ="));
     }
 }

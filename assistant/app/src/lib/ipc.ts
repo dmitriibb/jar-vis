@@ -24,6 +24,8 @@ export const api = {
   getConfig: () => invoke<Config>("get_config"),
   saveConfig: (config: Config) => invoke<Config>("save_config", { config }),
   resetConfig: () => invoke<Config>("reset_config"),
+  /** `use` switches to the folder; `move` copies the current data folder there first. */
+  setDataDir: (path: string, mode: "use" | "move") => invoke<Config>("set_data_dir", { path, mode }),
   setPersonality: (name: string) => invoke<void>("set_personality", { name }),
   setMuted: (muted: boolean) => invoke<void>("set_muted", { muted }),
   listAgentModels: () => invoke<AgentModel[]>("list_agent_models"),
@@ -68,7 +70,7 @@ export const api = {
   copyText: (text: string) => invoke<void>("copy_text", { text }),
   petMenu: () => invoke<void>("pet_menu"),
   openSettings: (tab?: string) => invoke<void>("open_settings", { tab }),
-  openPath: (what: "logs" | "config" | "home") => invoke<void>("open_path", { what }),
+  openPath: (what: "logs" | "config" | "data") => invoke<void>("open_path", { what }),
 
   connectionTest: () => invoke<ConnectionInfo>("connection_test"),
   wizardInfo: () => invoke<WizardInfo>("wizard_info"),

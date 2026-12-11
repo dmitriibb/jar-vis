@@ -44,6 +44,17 @@ pub fn opencode_state_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".local/state/opencode"))
 }
 
+/// opencode's global config folder (`opencode debug paths` → `config`). Agents and
+/// skills placed here apply to sessions in every directory.
+pub fn opencode_config_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir).join("opencode");
+    }
+    directories::BaseDirs::new()
+        .map(|b| b.home_dir().join(".config").join("opencode"))
+        .unwrap_or_else(|| PathBuf::from(".config/opencode"))
+}
+
 fn read_service_file() -> Option<ServiceFile> {
     let text = std::fs::read_to_string(opencode_state_dir().join("service.json")).ok()?;
     serde_json::from_str(&text).ok()

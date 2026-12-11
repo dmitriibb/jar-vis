@@ -83,6 +83,24 @@
     }, 400);
   });
 
+  let movingData = $state(false);
+  let dataStatus = $state("");
+
+  async function changeDataDir(path: string, mode: "use" | "move") {
+    movingData = true;
+    dataStatus = mode === "move" ? "Copying and checking…" : "";
+    try {
+      const applied = await api.setDataDir(path, mode);
+      saved = JSON.stringify(applied);
+      config = applied;
+      dataStatus = mode === "move" ? "✔ Moved. The old folder is still there; delete it when you no longer need it." : "";
+    } catch (e) {
+      dataStatus = `✘ ${e}`;
+    } finally {
+      movingData = false;
+    }
+  }
+
   async function browse(apply: (path: string) => void, directory = true) {
     const picked = await open({ directory, multiple: false });
     if (typeof picked === "string") apply(picked);
@@ -120,14 +138,28 @@
     <section>
       {#if tab === "general"}
         <h2>General</h2>
-        <label class="field">
-          <span>Jar-vis home folder</span>
+        <div class="field">
+          <span>Data folder</span>
           <div class="inline">
-            <input type="text" readonly value={config.home} />
-            <button onclick={() => browse((p) => (config!.home = p))}>Change…</button>
-            <button onclick={() => api.openPath("home")}>Open</button>
+            <input type="text" readonly value={config.data_dir} />
+            <button disabled={!config.data_dir} onclick={() => api.openPath("data")}>Open</button>
+            <button disabled={movingData} onclick={() => browse((p) => changeDataDir(p, "use"))}>Switch to…</button>
+            <button disabled={movingData || !config.data_dir} onclick={() => browse((p) => changeDataDir(p, "move"))}>Move to…</button>
           </div>
-          <small>Holds <code>assistant/</code> (personalities, skills, pets), <code>sessions/</code> and <code>models/</code>.</small>
+          <small>
+            Notes, speech models, personality overrides and pets. <em>Move to…</em> copies everything into an empty
+            folder, checks the copy and switches to it; the old folder stays until you delete it. <em>Switch to…</em>
+            uses another folder as it is, for example one you moved yourself.
+          </small>
+          {#if dataStatus}<small class:warn={dataStatus.startsWith("✘")}>{dataStatus}</small>{/if}
+        </div>
+        <label class="field">
+          <span>Projects folder</span>
+          <div class="inline">
+            <input type="text" readonly value={config.opencode.workspace_dir} placeholder="the data folder" />
+            <button onclick={() => browse((p) => (config!.opencode.workspace_dir = p))}>Change…</button>
+          </div>
+          <small>New voice sessions start here, usually where your repositories are cloned.</small>
         </label>
         <div class="field">
           <span>Push-to-talk key</span>
@@ -268,14 +300,6 @@
             <button onclick={() => browse((p) => (config!.opencode.binary = p), false)}>Browse…</button>
           </div>
         </label>
-        <label class="field">
-          <span>Workspace folder for Jar-vis sessions</span>
-          <div class="inline">
-            <input type="text" readonly value={config.opencode.workspace_dir} placeholder="sessions/ in the home folder" />
-            <button onclick={() => browse((p) => (config!.opencode.workspace_dir = p))}>Change…</button>
-            <button disabled={!config.opencode.workspace_dir} onclick={() => (config!.opencode.workspace_dir = "")}>Use default</button>
-          </div>
-        </label>
         <h3>Use a different server</h3>
         <p class="muted">
           Leave the URL empty to share opencode's background service with the TUI and the web UI. Set it only to talk to
@@ -312,7 +336,9 @@
       {:else if tab === "persona"}
         <h2>Personality & pet</h2>
         <p class="muted">
-          Personalities are opencode agents in <code>assistant/agents</code>. Add a markdown file there to make your own.
+          Personalities are opencode agents, installed into opencode's global config so they work in every folder. To
+          change one, or add your own, put <code>&lt;name&gt;.md</code> in the data folder's <code>agents/</code> and press
+          Re-sync.
         </p>
         <div class="personas">
           {#each personalities as p (p.name)}
@@ -325,18 +351,18 @@
               </div>
             </label>
           {/each}
-          {#if !personalities.length}<p class="muted">No personalities found in the home folder.</p>{/if}
+          {#if !personalities.length}<p class="muted">No personalities found.</p>{/if}
         </div>
         <label class="field">
           <span>Pet skin</span>
           <select class="short" bind:value={config.persona.pet}>
             {#each pets as p (p)}<option value={p}>{p}</option>{/each}
           </select>
-          <small>Skins live in <code>assistant/pets/&lt;name&gt;/pet.json</code>.</small>
+          <small>Skins live in the data folder's <code>pets/&lt;name&gt;/pet.json</code>.</small>
         </label>
         <div class="inline">
           <button onclick={() => (api.resyncPersonas(), refreshPersonas())}>Re-sync agents & skills</button>
-          <span class="muted">Regenerates <code>sessions/.opencode</code> and tells opencode to reload it.</span>
+          <span class="muted">Reinstalls the personalities and skills into opencode's global config and tells opencode to reload them.</span>
         </div>
       {:else if tab === "sessions"}
         <Sessions {snap} />
@@ -352,7 +378,7 @@
         <label class="field">
           <span>Models folder</span>
           <div class="inline">
-            <input type="text" readonly value={config.models.dir} placeholder="models/ in the home folder" />
+            <input type="text" readonly value={config.models.dir} placeholder="models/ in the data folder" />
             <button onclick={() => browse((p) => (config!.models.dir = p))}>Change…</button>
             <button disabled={!config.models.dir} onclick={() => (config!.models.dir = "")}>Use default</button>
           </div>
@@ -362,7 +388,7 @@
           <button onclick={() => api.openPath("config")}>Open config file</button>
           <button class="danger" onclick={reset}>Reset to defaults</button>
         </div>
-        <p class="muted">Reset keeps the home folder and the push-to-talk key. Voice command phrases are edited in the config file.</p>
+        <p class="muted">Reset keeps the data folder and the push-to-talk key. Voice command phrases are edited in the config file.</p>
       {/if}
     </section>
 

@@ -13,7 +13,7 @@ npm run tauri build -- --bundles app,dmg
 
 Move the built app from `assistant/app/src-tauri/target/release/bundle/macos/` to Applications. The app runs in the menu bar and shows the desktop pet.
 
-- Choose your Jar-vis home folder in the first-launch wizard and download the speech models.
+- Choose your Jar-vis data and projects folders in the first-launch wizard and download the speech models.
 - Grant microphone permission for voice. For the global Right Command hotkey, grant Accessibility under System Settings → Privacy & Security, then restart Jar-vis. Unsigned rebuilds may require granting it again.
 - If the global listener fails, try the pet's hold-to-talk action or enable the microphone button under Settings → General.
 
