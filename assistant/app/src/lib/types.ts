@@ -62,6 +62,8 @@ export interface Snapshot {
   personality: string;
   /** `provider/id` of the model the next turn runs on. */
   model: string | null;
+  /** Its thinking level (opencode model variant), when one was chosen. */
+  variant: string | null;
   pet: string;
   hotkey: string;
   hotkeyListening: boolean;
@@ -118,6 +120,7 @@ export interface Config {
     workspace_dir: string;
     agent: string;
     model: string;
+    variant: string;
   };
   persona: { active: string; pet: string };
   attach: { override_agent: string };
@@ -190,6 +193,8 @@ export interface AgentModel {
   key: string;
   name: string;
   provider: string;
+  /** Thinking levels the model offers, such as low, medium, high. Often empty. */
+  variants: string[];
 }
 
 export interface ProjectRef {

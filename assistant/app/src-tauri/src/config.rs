@@ -136,6 +136,9 @@ pub struct OpencodeCfg {
     pub model: String,
     /// Agent for new workspace sessions; empty keeps the chosen personality.
     pub agent: String,
+    /// Thinking level (opencode model variant) for Jar-vis sessions, such as
+    /// `low`. Empty uses the model's default.
+    pub variant: String,
 }
 
 impl Default for OpencodeCfg {
@@ -150,6 +153,7 @@ impl Default for OpencodeCfg {
             workspace_dir: String::new(),
             model: String::new(),
             agent: String::new(),
+            variant: String::new(),
         }
     }
 }

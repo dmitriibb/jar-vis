@@ -1,6 +1,17 @@
 # Jarvis Desktop v2: a local work assistant on Windows and macOS
 
-Date: 2026-12-11. Status: P0 and P1 done on Windows; macOS CI waits for the first push.
+Date: 2026-12-11. Status: P0, P1 and P2 done on Windows; macOS CI waits for the first push.
+
+- **P2 done on Windows:**
+  - One header row: session title, mute, ⏱ (only when tasks are scheduled), 🧠, ⋯ (new session and "open in"),
+    settings, minimize.
+  - The 🧠 drawer: agents with the Jar-vis personality first and marked default, models grouped by provider with
+    search past 8 models, and thinking levels when the model has any.
+  - Thinking levels are opencode model variants: read from `/api/model`, sent as `model.variant` when a session is
+    created or its model changes, and stored as `opencode.variant` in `config.toml`. opencode reports a cleared
+    variant as `default`, which Jar-vis reads as none.
+  - Checked in the mock preview, by 91 unit tests, the live OpenCode test, and in the real panel, including after a
+    restart.
 
 - **P1 done on Windows:**
   - Data and projects folders, including the v1 upgrade.

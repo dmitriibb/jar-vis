@@ -44,8 +44,8 @@ pub enum Event {
     Abort,
     ReplyPermission { id: String, reply: PermissionReply },
     SetMuted(bool),
-    /// Choose the model, as `provider/id`.
-    SetModel(String),
+    /// Choose the model, as `provider/id`, and its thinking level ("" = default).
+    SetModel(String, String),
     SetAgent(String),
     Attach(SessionRef),
     Detach,
@@ -242,24 +242,37 @@ impl Orchestrator {
         })
     }
 
-    /// The model the next turn runs on: the session's own, else the configured
-    /// one (workspace sessions only), else opencode's default.
-    fn model_key(&self) -> Option<String> {
+    /// The model (`provider/id`) and thinking level the next turn runs on: the
+    /// session's own, else the configured ones (workspace sessions only), else
+    /// opencode's default model.
+    fn model_choice(&self) -> (Option<String>, Option<String>) {
         let state = self.app.state.lock();
         let current = state.current_session.as_ref();
         let of_session = self
             .session
             .as_ref()
             .filter(|s| current.is_some_and(|c| c.id == s.id))
-            .and_then(|s| s.model.as_ref())
-            .map(ModelRef::key);
-        let configured = Some(self.app.config.read().opencode.model.clone()).filter(|m| !m.is_empty() && !state.attached);
-        of_session.or(configured).or_else(|| self.default_model.clone())
+            .and_then(|s| s.model.clone());
+        if let Some(m) = of_session {
+            return (Some(m.key()), m.variant);
+        }
+        let cfg = self.app.config.read();
+        if !state.attached && !cfg.opencode.model.is_empty() {
+            let variant = Some(cfg.opencode.variant.clone()).filter(|v| !v.is_empty());
+            return (Some(cfg.opencode.model.clone()), variant);
+        }
+        (self.default_model.clone(), None)
+    }
+
+    /// The model new Jar-vis sessions start with, from the config.
+    fn configured_model(&self) -> Option<ModelRef> {
+        let cfg = self.app.config.read();
+        ModelRef::parse(&cfg.opencode.model).map(|m| m.with_variant(&cfg.opencode.variant))
     }
 
     /// Recompute what the windows show and push it to them.
     fn publish(&self) {
-        let model = self.model_key();
+        let (model, variant) = self.model_choice();
         let cfg = self.app.config.read();
         let (state, detail) = self.phase();
         let snapshot = Snapshot {
@@ -274,6 +287,7 @@ impl Orchestrator {
             tasks: self.schedule.tasks(),
             personality: cfg.persona.active.clone(),
             model,
+            variant,
             pet: cfg.persona.pet.clone(),
             hotkey: cfg.hotkey.key.clone(),
             hotkey_listening: self.app.hotkey.is_listening(),
@@ -347,7 +361,7 @@ impl Orchestrator {
             Event::Abort => self.abort().await,
             Event::ReplyPermission { id, reply } => self.reply_permission(Some(id), reply).await,
             Event::SetMuted(muted) => self.set_muted(muted),
-            Event::SetModel(key) => self.set_model(&key).await,
+            Event::SetModel(key, variant) => self.set_model(&key, &variant).await,
             Event::SetAgent(agent) => {
                 if let Err(e) = self.set_agent(&agent).await {
                     self.app.toast(ToastLevel::Error, format!("Could not switch agent: {e:#}"));
@@ -732,7 +746,7 @@ impl Orchestrator {
                 format!("opencode does not know the \"{}\" personality yet, using its default agent", preferred),
             );
         }
-        let model = ModelRef::parse(&cfg.opencode.model);
+        let model = self.configured_model();
         let info = self.backend().create_session(&dir, &SessionOpts { agent, model }).await?;
         let session = info.as_ref();
         tracing::info!("created session {} in {}", session.id, session.directory.display());
@@ -769,7 +783,7 @@ impl Orchestrator {
         if !self.connected {
             return Err(anyhow!("opencode is not running"));
         }
-        let model = ModelRef::parse(&self.cfg().opencode.model);
+        let model = self.configured_model();
         let info = self.backend().create_session(dir, &SessionOpts { agent: None, model }).await?;
         self.attach(info.as_ref()).await;
         Ok(())
@@ -1132,16 +1146,19 @@ impl Orchestrator {
         windows::rebuild_tray_menu(&self.app);
     }
 
-    /// Switch the current session to another model. In the workspace the choice
-    /// is also remembered for new sessions; an attached session is only switched.
-    async fn set_model(&mut self, key: &str) {
+    /// Switch the current session to another model or thinking level. In the
+    /// workspace the choice is also remembered for new sessions; an attached
+    /// session is only switched.
+    async fn set_model(&mut self, key: &str, variant: &str) {
         let Some(model) = ModelRef::parse(key) else {
             return self.app.toast(ToastLevel::Warn, format!("\"{key}\" is not a model"));
         };
+        let model = model.with_variant(variant);
         let attached = self.app.state.lock().attached;
         if !attached {
             let mut cfg = self.app.config.write();
             cfg.opencode.model = model.key();
+            cfg.opencode.variant = model.variant.clone().unwrap_or_default();
             if let Err(e) = crate::config::save(&cfg) {
                 tracing::warn!("could not save config: {e:#}");
             }
@@ -1157,7 +1174,7 @@ impl Orchestrator {
                 Err(e) => self.app.toast(ToastLevel::Error, format!("Could not switch model: {e:#}")),
             }
         }
-        tracing::info!("model set to {}", model.key());
+        tracing::info!("model set to {} ({})", model.key(), model.variant.as_deref().unwrap_or("default thinking"));
     }
 
     // ---- config and personas ------------------------------------------------

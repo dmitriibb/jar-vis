@@ -155,10 +155,11 @@ pub fn set_session_agent(app: Shared, agent: String) {
     app.send(Event::SetAgent(agent));
 }
 
-/// `model` is `provider/id`.
+/// `model` is `provider/id`; `variant` is its thinking level, empty or absent
+/// for the model's default.
 #[tauri::command]
-pub fn set_model(app: Shared, model: String) {
-    app.send(Event::SetModel(model));
+pub fn set_model(app: Shared, model: String, variant: Option<String>) {
+    app.send(Event::SetModel(model, variant.unwrap_or_default()));
 }
 
 #[tauri::command]

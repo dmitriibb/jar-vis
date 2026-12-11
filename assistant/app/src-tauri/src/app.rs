@@ -94,6 +94,8 @@ pub struct Snapshot {
     pub personality: String,
     /// The model the next turn runs on, as `provider/id`, when known.
     pub model: Option<String>,
+    /// Its thinking level (opencode model variant), when one was chosen.
+    pub variant: Option<String>,
     pub pet: String,
     pub hotkey: String,
     /// False when the OS refused the global key hook.

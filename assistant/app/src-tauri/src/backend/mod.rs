@@ -36,6 +36,9 @@ pub struct ModelRef {
     pub id: String,
     #[serde(rename = "providerID")]
     pub provider_id: String,
+    /// The model's thinking level (opencode calls it a variant), such as `high`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
 }
 
 impl ModelRef {
@@ -45,7 +48,13 @@ impl ModelRef {
         if provider.is_empty() || id.is_empty() {
             return None;
         }
-        Some(ModelRef { id: id.to_string(), provider_id: provider.to_string() })
+        Some(ModelRef { id: id.to_string(), provider_id: provider.to_string(), variant: None })
+    }
+
+    /// An empty variant, or opencode's "default", means the model's default.
+    pub fn with_variant(mut self, variant: &str) -> Self {
+        self.variant = Some(variant.trim().to_string()).filter(|v| !v.is_empty() && v != "default");
+        self
     }
 
     pub fn key(&self) -> String {
@@ -60,6 +69,8 @@ pub struct ModelInfo {
     pub key: String,
     pub name: String,
     pub provider: String,
+    /// Thinking levels the model offers, in opencode's order. Often empty.
+    pub variants: Vec<String>,
 }
 
 impl SessionSummary {

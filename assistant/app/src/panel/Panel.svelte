@@ -13,8 +13,10 @@
   let typing = $state(false);
   let menuOpen = $state(false);
   let models = $state<AgentModel[]>([]);
-  let modelsOpen = $state(false);
   let modelsError = $state("");
+  // The brain drawer: agent, model and thinking level.
+  let brainOpen = $state(false);
+  let modelQuery = $state("");
   let sessions = $state<SessionSummary[]>([]);
   let sessionsOpen = $state(false);
   let sessionsError = $state("");
@@ -22,7 +24,6 @@
   // Ticks so "in 12 min" stays current while the task list is open.
   let now = $state(Date.now());
   let agents = $state<string[]>([]);
-  let agentsOpen = $state(false);
   let agentsError = $state("");
   let scroller: HTMLElement | undefined = $state();
   let input: HTMLInputElement | undefined = $state();
@@ -37,12 +38,22 @@
   const title = $derived(snap?.session?.title ?? (snap?.session ? "New session" : "No session yet"));
 
   const modelName = $derived(models.find((m) => m.key === snap?.model)?.name ?? snap?.model?.split("/").slice(1).join("/") ?? "default model");
-  // The same list opencode shows, grouped by provider.
+  const currentModel = $derived(models.find((m) => m.key === snap?.model));
+  // The same list opencode shows, grouped by provider, filtered by the search box.
   const modelGroups = $derived.by(() => {
+    const q = modelQuery.trim().toLowerCase();
     const groups = new Map<string, AgentModel[]>();
-    for (const m of models) groups.set(m.provider, [...(groups.get(m.provider) ?? []), m]);
+    for (const m of models) {
+      if (q && !(m.name + " " + m.key).toLowerCase().includes(q)) continue;
+      groups.set(m.provider, [...(groups.get(m.provider) ?? []), m]);
+    }
     return [...groups.entries()];
   });
+  // The Jar-vis personality first, marked as the default; the rest as opencode lists them.
+  const agentList = $derived([...agents].sort((a, b) => Number(b === snap?.personality) - Number(a === snap?.personality)));
+  const brainSummary = $derived(
+    [snap?.session?.agent ?? snap?.personality, modelName, snap?.variant ? snap.variant + " thinking" : null].filter(Boolean).join(" · "),
+  );
 
   async function loadModels() {
     try {
@@ -56,8 +67,7 @@
   /** Close every dropdown except the one named. */
   function closeMenus(except = "") {
     if (except !== "menu") menuOpen = false;
-    if (except !== "agents") agentsOpen = false;
-    if (except !== "models") modelsOpen = false;
+    if (except !== "brain") brainOpen = false;
     if (except !== "sessions") sessionsOpen = false;
     if (except !== "tasks") tasksOpen = false;
   }
@@ -155,29 +165,29 @@
     return parts.join(" · ");
   }
 
-  function toggleModels() {
-    closeMenus("models");
-    modelsOpen = !modelsOpen;
-    if (modelsOpen) loadModels();
-  }
-
-  function pickModel(key: string) {
-    modelsOpen = false;
-    if (key !== snap?.model) api.setModel(key);
-  }
-
-  async function toggleAgents() {
-    closeMenus("agents");
-    agentsOpen = !agentsOpen;
-    if (!agentsOpen) return;
-    agents = [];
+  async function toggleBrain() {
+    closeMenus("brain");
+    brainOpen = !brainOpen;
+    if (!brainOpen) return;
+    modelQuery = "";
+    loadModels();
     try { agents = await api.listSessionAgents(); agentsError = ""; }
     catch (e) { agentsError = String(e); }
   }
 
+  /** A new model keeps the thinking level when it offers the same one. */
+  function pickModel(m: AgentModel) {
+    if (m.key === snap?.model) return;
+    const variant = snap?.variant && m.variants.includes(snap.variant) ? snap.variant : null;
+    api.setModel(m.key, variant);
+  }
+
+  function pickVariant(variant: string | null) {
+    if (snap?.model && variant !== (snap.variant ?? null)) api.setModel(snap.model, variant);
+  }
+
   function pickAgent(agent: string) {
-    closeMenus();
-    api.setSessionAgent(agent);
+    if (agent !== snap?.session?.agent) api.setSessionAgent(agent).catch((e) => (agentsError = String(e)));
   }
 
   const separator = "-----------------------------------------";
@@ -247,6 +257,13 @@
     await api.panelFocus(true);
     await tick();
     input?.focus();
+  }
+  /** The model search box needs keyboard focus the same way. */
+  async function focusSearch(e: MouseEvent) {
+    const box = e.currentTarget as HTMLInputElement;
+    typing = true;
+    await api.panelFocus(true);
+    box.focus();
   }
   function stopTyping() {
     typing = false;
@@ -352,82 +369,103 @@
       <input type="checkbox" checked={snap?.muted ?? false} onchange={(e) => api.setMuted(e.currentTarget.checked)} />
       mute
     </label>
+    {#if snap?.tasks.length || tasksOpen}
+      <div class="menu">
+        <button class="ghost tasks-btn" title="Scheduled tasks in all sessions" onclick={toggleTasks}>⏱ {snap?.tasks.length ?? 0}</button>
+        {#if tasksOpen}
+          <div class="dropdown tasks">
+            {#if !snap?.tasks.length}
+              <p class="hint">Nothing is scheduled. Ask for something like “in an hour, check whether my service is running”.</p>
+            {/if}
+            {#each snap?.tasks ?? [] as t (t.id)}
+              <div class="task">
+                <div class="task-body">
+                  <div class="task-prompt" title={t.prompt}>{t.prompt}</div>
+                  <div class="row-sub">{taskWhen(t)}</div>
+                  <button
+                    class="task-session"
+                    class:current={t.session.id === snap?.session?.id}
+                    title="Switch to this session"
+                    onclick={() => switchSession(t.session.id, t.session.directory)}
+                  >
+                    {t.session.id === snap?.session?.id ? "this session" : (t.sessionTitle ?? "another session")}
+                  </button>
+                </div>
+                <button class="danger" onclick={() => api.cancelTask(t.id)}>Cancel</button>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
+    <button class="ghost brain" class:open={brainOpen} title={"Agent, model and thinking: " + brainSummary} disabled={!snap?.backend} onclick={toggleBrain}>🧠</button>
     <div class="menu">
-      <button class="ghost" title="Open this session elsewhere" disabled={!snap?.session} onclick={() => (closeMenus("menu"), (menuOpen = !menuOpen))}>↗</button>
+      <button class="ghost" title="More" onclick={() => (closeMenus("menu"), (menuOpen = !menuOpen))}>⋯</button>
       {#if menuOpen}
         <div class="dropdown">
-          <button onclick={() => openIn("web")}>opencode web</button>
-          <button onclick={() => openIn("tui")}>opencode TUI</button>
-          <button onclick={() => openIn("openchamber")}>openchamber</button>
-          <button onclick={() => openIn("copy")}>Copy session ID</button>
+          <button onclick={() => (closeMenus(), api.newSession())}>＋ New session</button>
+          <p class="label">Open this session in</p>
+          <button disabled={!snap?.session} onclick={() => openIn("web")}>opencode web</button>
+          <button disabled={!snap?.session} onclick={() => openIn("tui")}>opencode TUI</button>
+          <button disabled={!snap?.session} onclick={() => openIn("openchamber")}>openchamber</button>
+          <button disabled={!snap?.session} onclick={() => openIn("copy")}>Copy session ID</button>
         </div>
       {/if}
     </div>
-    <button class="ghost" title="New session" onclick={() => api.newSession()}>＋</button>
     <button class="ghost" title="Settings" onclick={() => api.openSettings("general")}>⚙</button>
     <button class="ghost" title="Minimize" onclick={() => api.hidePanel()}>—</button>
   </header>
 
-  <div class="modelbar">
-    <div class="menu">
-      <button class="model" title="Select OpenCode agent" disabled={!snap?.backend || busy} onclick={toggleAgents}>
-        {snap?.session?.agent ?? "Agent"} ▾
-      </button>
-      {#if agentsOpen}
-        <div class="dropdown models">
-          {#if agentsError}<p class="error">{agentsError}</p>{/if}
-          {#if !agents.length && !agentsError}<p class="hint">No primary agents available.</p>{/if}
-          {#each agents as agent (agent)}
-            <button class:current={agent === snap?.session?.agent} onclick={() => pickAgent(agent)}>{agent}</button>
+  {#if brainOpen}
+    <section class="drawer">
+      <div class="field">
+        <p class="label">Agent</p>
+        {#if agentsError}<p class="error">{agentsError}</p>{/if}
+        {#if !agents.length && !agentsError}<p class="hint">Loading…</p>{/if}
+        <div class="chips">
+          {#each agentList as agent (agent)}
+            <button
+              class="chip"
+              class:current={agent === snap?.session?.agent}
+              disabled={busy}
+              title={busy ? "Wait for the current answer to switch agents" : ""}
+              onclick={() => pickAgent(agent)}
+            >
+              {agent}{#if agent === snap?.personality}<span class="badge">default</span>{/if}
+            </button>
           {/each}
         </div>
-      {/if}
-    </div>
-    <span class="label">Model</span>
-    <button class="model" title={snap?.model ?? ""} disabled={!snap?.backend} onclick={toggleModels}>
-      <span class="model-name">{modelName}</span> ▾
-    </button>
-    {#if modelsOpen}
-      <div class="dropdown models">
-        {#if modelsError}<p class="error">{modelsError}</p>{/if}
-        {#if !models.length && !modelsError}<p class="hint">Loading…</p>{/if}
-        {#each modelGroups as [provider, list] (provider)}
-          <div class="group">{provider}</div>
-          {#each list as m (m.key)}
-            <button class:current={m.key === snap?.model} onclick={() => pickModel(m.key)}>{m.name}</button>
-          {/each}
-        {/each}
       </div>
-    {/if}
-    <div class="spacer"></div>
-    <button class="model" title="Scheduled tasks in all sessions" onclick={toggleTasks}>
-      ⏱ {snap?.tasks.length ?? 0}
-    </button>
-    {#if tasksOpen}
-      <div class="dropdown tasks">
-        {#if !snap?.tasks.length}
-          <p class="hint">Nothing is scheduled. Ask for something like “in an hour, check whether my service is running”.</p>
+      <div class="field">
+        <p class="label">Model</p>
+        {#if models.length > 8}
+          <input class="search" type="text" placeholder="Search models" bind:value={modelQuery} onmousedown={focusSearch} onblur={stopTyping} />
         {/if}
-        {#each snap?.tasks ?? [] as t (t.id)}
-          <div class="task">
-            <div class="task-body">
-              <div class="task-prompt" title={t.prompt}>{t.prompt}</div>
-              <div class="row-sub">{taskWhen(t)}</div>
-              <button
-                class="task-session"
-                class:current={t.session.id === snap?.session?.id}
-                title="Switch to this session"
-                onclick={() => switchSession(t.session.id, t.session.directory)}
-              >
-                {t.session.id === snap?.session?.id ? "this session" : (t.sessionTitle ?? "another session")}
-              </button>
-            </div>
-            <button class="danger" onclick={() => api.cancelTask(t.id)}>Cancel</button>
-          </div>
-        {/each}
+        <div class="model-list">
+          {#if modelsError}<p class="error">{modelsError}</p>{/if}
+          {#if !models.length && !modelsError}<p class="hint">Loading…</p>{/if}
+          {#each modelGroups as [provider, list] (provider)}
+            <div class="group">{provider}</div>
+            {#each list as m (m.key)}
+              <button class:current={m.key === snap?.model} onclick={() => pickModel(m)}>{m.name}</button>
+            {/each}
+          {/each}
+          {#if models.length && !modelGroups.length}<p class="hint">No model matches.</p>{/if}
+        </div>
       </div>
-    {/if}
-  </div>
+      {#if currentModel?.variants.length}
+        <div class="field">
+          <p class="label">Thinking</p>
+          <div class="chips">
+            <button class="chip" class:current={!snap?.variant} onclick={() => pickVariant(null)}>default</button>
+            {#each currentModel.variants as v (v)}
+              <button class="chip" class:current={v === snap?.variant} onclick={() => pickVariant(v)}>{v}</button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </section>
+  {/if}
 
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <section class="history" bind:this={scroller} onclick={() => closeMenus()} onmouseup={onSelectEnd}>
@@ -602,11 +640,8 @@
     font-weight: 400;
     color: var(--muted);
   }
-  .spacer {
-    flex: 1;
-  }
   .dropdown.tasks {
-    right: 10px;
+    right: 0;
     left: auto;
     width: 330px;
     max-height: 300px;
@@ -697,38 +732,6 @@
     background: var(--bg);
   }
 
-  .modelbar {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    border-bottom: 1px solid var(--border);
-  }
-  .label {
-    font-size: 11px;
-    color: var(--muted);
-  }
-  .model {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    max-width: 260px;
-    padding: 2px 8px;
-    font-size: 12px;
-  }
-  .model-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .dropdown.models {
-    left: 10px;
-    right: auto;
-    width: 250px;
-    max-height: 280px;
-    overflow-y: auto;
-  }
   .group {
     padding: 6px 8px 2px;
     font-size: 10.5px;
@@ -743,6 +746,83 @@
   .hint {
     padding: 6px 8px;
     color: var(--muted);
+  }
+  .dropdown button:disabled {
+    opacity: 0.45;
+  }
+  .tasks-btn {
+    font-size: 12px;
+  }
+  .brain.open {
+    background: var(--bg);
+  }
+  .drawer {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 12px 10px;
+    background: var(--bg-raised);
+    border-bottom: 1px solid var(--border);
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .field > .label {
+    color: var(--muted);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .chip {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    font-size: 12px;
+    border-radius: 999px;
+  }
+  .chip.current {
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .badge {
+    font-size: 9.5px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .search {
+    font-size: 12px;
+  }
+  .model-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 170px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 2px 4px 4px;
+  }
+  .model-list button {
+    text-align: left;
+    border-color: transparent;
+    background: transparent;
+    padding: 3px 8px;
+    font-size: 12.5px;
+  }
+  .model-list button:hover {
+    background: var(--bg);
+  }
+  .model-list button.current {
+    color: var(--accent);
+    font-weight: 600;
   }
 
   .history {

@@ -31,7 +31,7 @@ export const api = {
   listAgentModels: () => invoke<AgentModel[]>("list_agent_models"),
   listSessionAgents: () => invoke<string[]>("list_session_agents"),
   setSessionAgent: (agent: string) => invoke<void>("set_session_agent", { agent }),
-  setModel: (model: string) => invoke<void>("set_model", { model }),
+  setModel: (model: string, variant: string | null = null) => invoke<void>("set_model", { model, variant }),
 
   sendText: (text: string) => invoke<void>("send_text", { text }),
   petPttDown: (source: "secondary" | "mic_button") => invoke<void>("pet_ptt_down", { source }),

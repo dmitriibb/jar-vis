@@ -73,7 +73,11 @@ impl From<SessionInfo> for SessionSummary {
             title: s.title.filter(|t| !t.trim().is_empty()),
             directory: s.location.directory,
             agent: s.agent,
-            model: s.model,
+            // opencode reports a cleared variant as "default".
+            model: s.model.map(|m| {
+                let variant = m.variant.clone().unwrap_or_default();
+                m.with_variant(&variant)
+            }),
             updated: s.time.updated as i64,
         }
     }
@@ -337,6 +341,11 @@ pub fn agent_model(model: &Value) -> Option<ModelInfo> {
         key: format!("{provider}/{id}"),
         name: model.get("name").and_then(Value::as_str).unwrap_or(id).to_string(),
         provider: provider.to_string(),
+        variants: model
+            .get("variants")
+            .and_then(Value::as_array)
+            .map(|v| v.iter().filter_map(|x| x.get("id")?.as_str().map(str::to_string)).collect())
+            .unwrap_or_default(),
     })
 }
 
@@ -424,6 +433,10 @@ mod tests {
         assert!(agent_model(&model("image", true, true, &["image"], "active")).is_none());
         assert!(agent_model(&model("off", false, true, &["text"], "active")).is_none());
         assert!(agent_model(&model("old", true, true, &["text"], "deprecated")).is_none());
+        assert!(kept.variants.is_empty());
+        let mut thinking = model("gpt-y", true, true, &["text"], "active");
+        thinking["variants"] = json!([{"id": "low", "settings": {}}, {"id": "high", "settings": {}}]);
+        assert_eq!(agent_model(&thinking).unwrap().variants, ["low", "high"]);
     }
 
     #[test]
@@ -434,9 +447,12 @@ mod tests {
         assert_eq!(ModelRef::parse("nope"), None);
         assert_eq!(ModelRef::parse("/x"), None);
         assert_eq!(serde_json::to_value(&m).unwrap(), json!({"id": "anthropic/claude", "providerID": "openrouter"}));
-        // Extra fields such as `variant` are ignored when reading.
         let read: ModelRef = serde_json::from_value(json!({"id": "a", "providerID": "p", "variant": "high"})).unwrap();
-        assert_eq!(read.key(), "p/a");
+        assert_eq!((read.key().as_str(), read.variant.as_deref()), ("p/a", Some("high")));
+        let high = m.clone().with_variant("high");
+        assert_eq!(serde_json::to_value(&high).unwrap()["variant"], "high");
+        assert_eq!(m.clone().with_variant(" ").variant, None);
+        assert_eq!(m.with_variant("default").variant, None);
     }
 
     #[test]

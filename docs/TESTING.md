@@ -35,6 +35,7 @@ Silicon) for every push and pull request, plus the Web, Server and Knowledge tes
 |---|---|---|---|
 | 2026-12-11 | Windows 11 x64 | rustc 1.100.1, LLVM 20.1.8, CMake 4.4.4, Visual Studio 2026, Node 24, OpenCode 2.5.1 | `cargo test --lib` 79 passed. `opencode_round_trip`, `speech_round_trip` and `whisper_handles_silence` passed. `npm run check` 0 errors. `tauri dev` starts and connects to OpenCode. Physical push-to-talk voice round trip works. |
 | 2026-12-11 | Windows 11 x64 | same, after P1 | `cargo test --lib` 91 passed. Live `opencode_round_trip` with the global `jarvis` agent passed. Physical voice check: a new session starts in the projects folder with `jarvis`, and "Note that …" writes the data folder's `notes/` without a permission prompt. |
+| 2026-12-11 | Windows 11 x64 | same, after P2 | `cargo test --lib` 91 passed, live `opencode_round_trip` passed, `npm run check` 0 errors. The brain drawer works in the real panel: agent, model and thinking level switch, and the choice survives a restart. |
 
 ## Manual checklist
 
@@ -110,6 +111,13 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
 - [ ] Settings → General → Move to… an empty folder copies everything, switches, and keeps the old folder. A non-empty
       folder is refused. Notes and models work from the new place.
 - [x] Changing the projects folder, model or agent does not reconnect to opencode.
+
+### Brain drawer
+
+- [x] The panel has one header row. ⏱ shows only when something is scheduled.
+- [x] 🧠 lists agents with the Jar-vis personality first and marked default, then models by provider.
+- [x] Thinking shows only for a model with variants. A model without the current level resets it to default.
+- [x] A new agent, model or thinking level applies to the next prompt and is still selected after a restart.
 
 ### Attach mode
 
