@@ -1,0 +1,106 @@
+name: CI
+
+# Development happens on Windows; this keeps macOS (Apple Silicon) building and
+# passing its unit tests on every change. Live tests (`--ignored`) need OpenCode,
+# speech models or a database and do not run here.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-14]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: assistant/app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: assistant/app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: assistant/app/src-tauri
+
+      # whisper.cpp needs libclang for bindgen. The Windows runner ships LLVM here.
+      - name: Point bindgen at libclang (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+
+      # sherpa-rs-sys copies its DLLs into target/<profile>/deps, which recent Cargo
+      # no longer creates before build scripts run.
+      - name: Pre-create the deps folder (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force src-tauri/target/debug/deps | Out-Null
+
+      - run: npm ci
+
+      # The Rust build embeds the frontend, so it has to exist first.
+      - run: npm run build
+
+      - name: Frontend type check
+        run: npm run check
+
+      # Compiles and links whisper.cpp and sherpa-onnx into the test binary.
+      - name: Unit tests
+        working-directory: assistant/app/src-tauri
+        run: cargo test --locked --lib
+
+      - name: Build the app binary
+        working-directory: assistant/app/src-tauri
+        run: cargo build --locked
+
+  # Light's client test drives Microsoft Edge and is not run here.
+  web:
+    name: Web and Server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Web tests
+        working-directory: assistant/web
+        run: npm test
+      - name: Server tests
+        working-directory: services/server
+        run: npm test
+
+  knowledge:
+    name: Knowledge service
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/knowledge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/knowledge
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings

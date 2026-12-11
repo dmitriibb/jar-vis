@@ -12,7 +12,7 @@ Desktop microphone audio is processed on the computer. Web and Light send microp
 
 ## Desktop
 
-Install and sign in to OpenCode 2.x with `opencode auth login`. To build, install stable Rust, Node.js, CMake, LLVM/libclang, and the [Tauri 2 prerequisites](https://tauri.app/start/prerequisites/). On Windows, LLVM installed with Winget typically needs `LIBCLANG_PATH` set to `C:\Program Files\LLVM\bin`. See [macOS build and permissions](how-to-build-on-mac.md) for that platform. A successful macOS build and physical voice test remain unverified in the project records.
+Install and sign in to OpenCode 2.x with `opencode auth login`. To build, install stable Rust, Node.js, CMake, LLVM/libclang 20, and the [Tauri 2 prerequisites](https://tauri.app/start/prerequisites/). On Windows, `scripts/install-desktop-windows.ps1` installs and checks these, including the LLVM 20.x pin and `LIBCLANG_PATH`; `scripts/doctor-desktop-windows.ps1` only checks. See the [Windows toolchain notes](docs/TESTING.md#windows-toolchain-notes). See [macOS build and permissions](how-to-build-on-mac.md) for that platform. A successful macOS build and physical voice test remain unverified in the project records.
 
 ```sh
 cd assistant/app

@@ -16,6 +16,25 @@ Run from `assistant/app/src-tauri`.
 
 Frontend types: `npm run check` in `assistant/app`.
 
+CI (`.github/workflows/ci.yml`) runs the frontend check, `cargo test --lib` and a debug build on Windows and macOS (Apple
+Silicon) for every push and pull request, plus the Web, Server and Knowledge tests on Linux. Live tests do not run in CI.
+
+### Windows toolchain notes
+
+`scripts/install-desktop-windows.ps1` sets the toolchain up; `scripts/doctor-desktop-windows.ps1` checks it.
+
+- **LLVM must be 20.x.** `whisper-rs-sys` pins bindgen 0.71. With libclang 23 it turns `whisper_full_params` into an
+  empty placeholder and the build fails with ``attempt to compute `1_usize - 264_usize` ``. After changing LLVM, run
+  `cargo clean -p whisper-rs-sys`, because Cargo reuses the old generated bindings.
+- **Create `target/debug/deps` before the first build.** Cargo 1.100 no longer creates it before build scripts run, and
+  `sherpa-rs-sys` panics with "Failed to copy … cargs.dll" when it is missing.
+
+### Baseline runs
+
+| Date | Platform | Toolchain | Result |
+|---|---|---|---|
+| 2026-12-11 | Windows 11 x64 | rustc 1.100.1, LLVM 20.1.8, CMake 4.4.4, Visual Studio 2026, Node 24, OpenCode 2.5.1 | `cargo test --lib` 79 passed. `opencode_round_trip`, `speech_round_trip` and `whisper_handles_silence` passed. `npm run check` 0 errors. `tauri dev` starts and connects to OpenCode. Physical push-to-talk voice round trip works. |
+
 ## Manual checklist
 
 Run this on each OS before a release. None of it can be automated, because it depends on real windows, keys and
