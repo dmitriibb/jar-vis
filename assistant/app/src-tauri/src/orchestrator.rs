@@ -1246,8 +1246,14 @@ impl Orchestrator {
             self.app.stt.unload();
             self.preload_stt();
         }
-        if cfg.data_dir != old.data_dir || cfg.opencode.workspace_dir != old.opencode.workspace_dir {
+        if cfg.data_dir != old.data_dir || cfg.opencode.workspace_dir != old.opencode.workspace_dir
+            || cfg.memory.enabled != old.memory.enabled
+        {
+            // Also adds or removes the memory MCP server in opencode.
             self.sync_personas(true).await;
+        }
+        if cfg.memory.enabled != old.memory.enabled {
+            self.app.memory_wake.notify_one();
         }
         if cfg.persona.active != old.persona.active {
             // The running session switches agent too, unless it belongs to another project.

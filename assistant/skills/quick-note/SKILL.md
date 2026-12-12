@@ -1,6 +1,6 @@
 ---
 name: quick-note
-description: Save a short note the user dictates. Use when the user says "note that", "remember that", "write this down" or "save a note".
+description: Save a short note in the Jar-vis notes file. Use when the user asks for a note or to write something down in their notes, or to remember something while the jarvis_memory tools are unavailable.
 ---
 
 # Quick note

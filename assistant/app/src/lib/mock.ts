@@ -80,6 +80,7 @@ let config: Config = {
   commands: { wake_word: "jarvis", new_session: [], stop: [], mute: [], unmute: [], repeat: [] },
   ui: { panel_auto_show: true, panel_auto_hide_seconds: 0, stream_text: false, sleep_after_minutes: 10, pet_mic_button: false },
   models: { dir: "" },
+  memory: { enabled: true },
   log: { level: "info" },
 };
 
@@ -187,6 +188,10 @@ export function install() {
             detail: "bash: npm test",
             history: [...snapshot.history, { transcript: String(args.text), summary: "", details: "", pending: true, scheduled: false, error: null, time: Date.now() }],
           });
+          return;
+        case "memory_status":
+          return { state: "running", search: "hybrid" };
+        case "restart_memory":
           return;
         default:
           console.debug("[mock] unhandled command", cmd, args);

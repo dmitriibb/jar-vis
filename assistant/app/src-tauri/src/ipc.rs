@@ -92,20 +92,45 @@ pub async fn set_data_dir(app: Shared<'_>, path: String, mode: String) -> CmdRes
     let app = app.inner().clone();
     let current = app.config.read().clone();
     let dest = std::path::PathBuf::from(path.trim());
-    let new = tauri::async_runtime::spawn_blocking(move || match mode.as_str() {
-        "use" => crate::datadir::use_dir(&current, &dest),
-        "move" => crate::datadir::move_to(&current, &dest).map(|(config, stats)| {
-            tracing::info!("moved the data folder to {} ({} files)", dest.display(), stats.files);
-            config
-        }),
-        other => Err(anyhow::anyhow!("unknown mode \"{other}\"")),
+    let had_memory = crate::memory::paths(&current).compose.exists();
+    let new = tauri::async_runtime::spawn_blocking(move || {
+        // The database must be stopped before its files are copied or left behind.
+        if current.has_data_dir() {
+            crate::memory::stop(&current)?;
+        }
+        match mode.as_str() {
+            "use" => crate::datadir::use_dir(&current, &dest),
+            "move" => crate::datadir::move_to(&current, &dest).map(|(config, stats)| {
+                tracing::info!("moved the data folder to {} ({} files)", dest.display(), stats.files);
+                config
+            }),
+            other => Err(anyhow::anyhow!("unknown mode \"{other}\"")),
+        }
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(err)?;
-    let saved = store_config(&app, new).map_err(err)?;
-    app.toast(ToastLevel::Info, format!("Data folder: {}", saved.data_dir));
+    .map_err(|e| e.to_string())
+    .and_then(|r| r.map_err(err))
+    .and_then(|config| store_config(&app, config).map_err(err));
+    // Memory comes back up from whichever folder is current now (after saving).
+    app.memory_wake.notify_one();
+    let saved = new?;
+    let mut note = format!("Data folder: {}", saved.data_dir);
+    if had_memory {
+        note.push_str(". Docker Desktop remembers the old folder: if you delete it later, choose \"Remove from configuration\" when Docker asks.");
+    }
+    app.toast(ToastLevel::Info, note);
     Ok(saved)
+}
+
+#[tauri::command]
+pub fn memory_status(app: Shared) -> crate::memory::Status {
+    app.memory.read().clone()
+}
+
+/// Check memory now and start it if it is down.
+#[tauri::command]
+pub fn restart_memory(app: Shared) {
+    app.memory_wake.notify_one();
 }
 
 pub fn apply_personality(app: &Arc<App>, name: &str) {
@@ -462,13 +487,14 @@ pub fn open_settings(app: Shared, tab: Option<String>) {
     windows::open_settings(&app.handle, tab.as_deref().unwrap_or("general"));
 }
 
-/// `what` is `logs`, `config` or `data`.
+/// `what` is `logs`, `config`, `data` or `memory` (the database folder).
 #[tauri::command]
 pub fn open_path(app: Shared, what: String) -> CmdResult<()> {
     let path = match what.as_str() {
         "logs" => config::log_dir(),
         "config" => config::config_path(),
         "data" => app.config.read().data_dir(),
+        "memory" => crate::memory::paths(&app.config.read()).db,
         other => return Err(format!("unknown path \"{other}\"")),
     };
     app.handle.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())

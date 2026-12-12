@@ -42,7 +42,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 
-reqwest = { version = "0.12", features = ["json", "stream"] }
+reqwest = { version = "0.12", features = ["json", "stream", "blocking"] }
+getrandom = "0.3"
 eventsource-stream = "0.2"
 sha2 = "0.10"
 tar = "0.4"

@@ -141,8 +141,18 @@ export interface Config {
     pet_mic_button: boolean;
   };
   models: { dir: string };
+  memory: { enabled: boolean };
   log: { level: string };
 }
+
+/** Long-term memory (Postgres + knowledge service in Docker). */
+export type MemoryStatus =
+  | { state: "off" }
+  | { state: "noDocker"; detail: string }
+  | { state: "noImage" }
+  | { state: "starting"; detail: string }
+  | { state: "running"; search: "hybrid" | "keyword" }
+  | { state: "error"; detail: string };
 
 export interface ModelStatus {
   id: string;

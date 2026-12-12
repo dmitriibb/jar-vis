@@ -58,6 +58,7 @@ async fn api_rejects_unauthenticated_requests_before_database_access() {
     let store = Store {
         pool,
         root: PathBuf::from("unused"),
+        embedder: Default::default(),
     };
     let router = api::router(store.clone(), TOKEN).unwrap();
     for (path, token) in [

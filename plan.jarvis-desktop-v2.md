@@ -1,6 +1,28 @@
 # Jarvis Desktop v2: a local work assistant on Windows and macOS
 
-Date: 2026-12-11. Status: P0, P1 and P2 done on Windows; macOS CI waits for the first push.
+Date: 2026-12-12. Status: P0–P2 done on Windows, P3 working on Windows; macOS CI waits for the first push.
+
+- **P3 on Windows (memory):**
+  - The knowledge service gained tags, a keyword index and local embeddings (fastembed, bge-small-en-v1.5 quantized,
+    384 dimensions, in-process ONNX) with hybrid search by reciprocal rank fusion. Existing facts are kept and embedded
+    in the background. A second MCP endpoint, `/memory/mcp`, has only `remember`, `search_memory`, `list_memory` and
+    `forget`; `/mcp` for the home server is unchanged.
+  - `deploy/desktop/compose.yaml`: Postgres (pgvector) and the service, run from `<data>/db` with a generated `.env`.
+    Only the service port is published, on loopback (47833). The image moved to Debian 13, because the prebuilt ONNX
+    runtime needs glibc 2.38.
+  - Desktop supervises memory: starts it when down (a dev build also builds the image), re-applies a changed compose
+    file, makes a daily `pg_dump` (seven kept), stops the database before a data-folder move, and shows the status in
+    Settings → General with an on/off switch.
+  - OpenCode registration through a Jar-vis-owned global `opencode.json` (v2 `mcp.servers`, `codemode: false`),
+    tracked in `jarvis-managed.json`. OpenCode merges it with the user's `opencode.jsonc`, which stays untouched.
+  - Verified: the bind-mount risk did not happen on Windows (Docker VMM); real-database tests; Jarvis sessions remember,
+    recall a reworded question and forget, without permission prompts; data survives container removal.
+  - Found on the way: Docker Desktop (VMM) adds every bind-mounted folder to its file sharing list and refuses to start
+    when one is deleted. So only `<data>/db` is mounted, and the embedding cache (which needs symlinks) is a named
+    volume. Also: `.gitattributes` keeps PDF fixtures binary on Windows checkouts.
+- **P3 open:** check the memory on/off switch, Move to… with memory running, and the Docker-stopped fallback by hand;
+  notes as searchable knowledge (W3 item 6, optional); the installer builds the image (P6); the bind-mount check on the
+  Mac (P7).
 
 - **P2 done on Windows:**
   - One header row: session title, mute, ⏱ (only when tasks are scheduled), 🧠, ⋯ (new session and "open in"),

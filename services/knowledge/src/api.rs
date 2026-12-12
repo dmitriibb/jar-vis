@@ -66,22 +66,20 @@ pub fn router(store: Store, token: &str) -> anyhow::Result<Router> {
         StreamableHttpService::new(
             move || Ok(crate::mcp::KnowledgeTools::new(tools_store.clone())),
             Default::default(),
-            StreamableHttpServerConfig::default()
-                .with_allowed_hosts(
-                    std::env::var("JARVIS_KNOWLEDGE_MCP_HOSTS")
-                        .unwrap_or_else(|_| "localhost,127.0.0.1,::1".into())
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned),
-                )
-                .with_legacy_session_mode(false)
-                .with_json_response(true)
-                .enforce_origin_validation(),
+            mcp_config(),
+        );
+    // Memory only, for Jarvis Desktop: no document tools in the agent's list.
+    let memory_store = app.store.clone();
+    let memory_mcp: StreamableHttpService<crate::mcp::MemoryTools, LocalSessionManager> =
+        StreamableHttpService::new(
+            move || Ok(crate::mcp::MemoryTools::new(memory_store.clone())),
+            Default::default(),
+            mcp_config(),
         );
     Ok(Router::new()
         .nest("/v1/chat", crate::attachments::router(app.store.clone()))
         .nest_service("/mcp", mcp)
+        .nest_service("/memory/mcp", memory_mcp)
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/documents", get(documents).post(import))
         .route("/v1/documents/{id}", axum::routing::delete(delete))
@@ -93,6 +91,21 @@ pub fn router(store: Store, token: &str) -> anyhow::Result<Router> {
         .layer(DefaultBodyLimit::max(MAX_UPLOAD + 64 * 1024))
         .layer(middleware::from_fn_with_state(app.clone(), authenticate))
         .with_state(app))
+}
+
+fn mcp_config() -> StreamableHttpServerConfig {
+    StreamableHttpServerConfig::default()
+        .with_allowed_hosts(
+            std::env::var("JARVIS_KNOWLEDGE_MCP_HOSTS")
+                .unwrap_or_else(|_| "localhost,127.0.0.1,::1".into())
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+        )
+        .with_legacy_session_mode(false)
+        .with_json_response(true)
+        .enforce_origin_validation()
 }
 
 async fn authenticate(State(app): State<App>, request: Request, next: Next) -> Response {
@@ -133,6 +146,7 @@ async fn capabilities(State(app): State<App>) -> Result<Json<serde_json::Value>,
     Ok(Json(
         json!({"api_version":1,"service":"jarvis-knowledge","single_owner":true,
         "keyword_search":true,"semantic_search":false,"memory":true,"mcp":true,
+        "memory_search": if app.store.embedder.get().is_some() {"hybrid"} else {"keyword"},
         "generation":false,"formats":["txt","md","pdf"],"ocr":false,"max_upload_bytes":MAX_UPLOAD}),
     ))
 }

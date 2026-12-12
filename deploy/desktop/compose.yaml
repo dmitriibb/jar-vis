@@ -1,0 +1,48 @@
+# Jarvis Desktop memory. The desktop app copies this file to <data folder>/db/
+# and runs it from there; paths are relative to that folder, so moving the
+# data folder moves the database with it. Secrets live in the .env next to it,
+# which the app generates. Only the memory service is published, on loopback.
+#
+# Only this one folder is bind-mounted: Docker Desktop remembers every mounted
+# folder and refuses to start if one is deleted later. The embedding model is a
+# re-downloadable cache and lives in a named volume (its cache needs symlinks,
+# which a Windows folder mounted into Linux does not support).
+name: jarvis-memory
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: jarvis
+      POSTGRES_USER: jarvis
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is missing from .env}
+      PGDATA: /db/postgres
+    volumes:
+      - ./:/db
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jarvis -d jarvis"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  memory:
+    image: jarvis-knowledge:local
+    restart: unless-stopped
+    environment:
+      JARVIS_KNOWLEDGE_DATABASE_URL: postgres://jarvis:${DB_PASSWORD}@postgres:5432/jarvis
+      JARVIS_KNOWLEDGE_TOKEN: ${MEMORY_TOKEN:?MEMORY_TOKEN is missing from .env}
+      JARVIS_KNOWLEDGE_BIND: 0.0.0.0:47831
+      JARVIS_KNOWLEDGE_MCP_HOSTS: localhost,127.0.0.1,localhost:${MEMORY_PORT:-47833},127.0.0.1:${MEMORY_PORT:-47833}
+      JARVIS_KNOWLEDGE_DATA_DIR: /db/originals
+      JARVIS_KNOWLEDGE_EMBED_DIR: /embed
+    ports:
+      - "127.0.0.1:${MEMORY_PORT:-47833}:47831"
+    volumes:
+      - ./:/db
+      - embed-cache:/embed
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 768m
+volumes:
+  embed-cache:

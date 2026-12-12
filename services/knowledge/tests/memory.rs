@@ -1,0 +1,133 @@
+//! Memory with real PostgreSQL and the local embedding model. Creates and drops
+//! only a uniquely named test database. The model is cached in `.data/embed`
+//! (or JARVIS_KNOWLEDGE_EMBED_DIR) and downloaded on the first run.
+//! Run with: cargo test --test memory -- --ignored --nocapture
+use std::path::PathBuf;
+
+use axum::{
+    body::{to_bytes, Body},
+    http::{Request, StatusCode},
+};
+use jarvis_knowledge::{api, embed::Embedder, store::Store};
+use serde_json::{json, Value};
+use sqlx::{postgres::PgPoolOptions, Executor};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const TOKEN: &str = "test-owner-token-at-least-24-characters";
+
+fn keys(hits: &[jarvis_knowledge::memory::MemoryHit]) -> Vec<&str> {
+    hits.iter().map(|h| h.key.as_str()).collect()
+}
+
+#[tokio::test]
+#[ignore = "requires the development PostgreSQL container and downloads the embedding model once"]
+async fn remember_search_by_meaning_correct_and_forget() {
+    if let Err(error) = dotenvy::from_path(".env") {
+        assert!(error.not_found(), "Could not load .env");
+    }
+    let admin_url = std::env::var("JARVIS_KNOWLEDGE_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("JARVIS_KNOWLEDGE_DATABASE_URL"))
+        .unwrap_or_else(|_| "postgres://jarvis:jarvis-dev-only@127.0.0.1:55432/jarvis_knowledge".into());
+    let admin = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&admin_url)
+        .await
+        .expect("start docker compose up -d --wait first");
+    let name = format!("jarvis_test_{}", Uuid::new_v4().simple());
+    admin.execute(format!("CREATE DATABASE {name}").as_str()).await.unwrap();
+    let mut url = reqwest::Url::parse(&admin_url).unwrap();
+    url.set_path(&name);
+    let temporary = tempfile::tempdir().unwrap();
+
+    // Keywords only, before any model: a saved fact is found by its words.
+    let plain = Store::connect(url.as_str(), temporary.path().into()).await.unwrap();
+    plain
+        .remember_tagged("team.billing-service", "Team Atlas owns the billing-service.", &["team".into()], "test")
+        .await
+        .unwrap();
+    let hits = plain.search_memory("billing", 5, None).await.unwrap();
+    assert_eq!(keys(&hits), ["team.billing-service"]);
+    assert_eq!(hits[0].matched_by, "keyword");
+
+    // With the model: the old fact is embedded and paraphrases find it.
+    let dir = std::env::var("JARVIS_KNOWLEDGE_EMBED_DIR").map(PathBuf::from).unwrap_or_else(|_| ".data/embed".into());
+    let embedder = tokio::task::spawn_blocking(move || Embedder::load(dir)).await.unwrap().unwrap();
+    let store = Store::connect(url.as_str(), temporary.path().into()).await.unwrap();
+    store.embedder.set(embedder).ok().unwrap();
+    assert_eq!(store.backfill_embeddings().await.unwrap(), 1);
+    store
+        .remember_tagged("staging.refresh", "The staging database is refreshed every Monday night.", &[], "test")
+        .await
+        .unwrap();
+    store
+        .remember_tagged("preference.answers", "I prefer short answers that name their source.", &[], "test")
+        .await
+        .unwrap();
+
+    let hits = store.search_memory("which group maintains the invoicing system?", 5, None).await.unwrap();
+    println!("invoicing: {:?}", hits.iter().map(|h| (&h.key, h.score, &h.matched_by)).collect::<Vec<_>>());
+    assert_eq!(hits.first().map(|h| h.key.as_str()), Some("team.billing-service"));
+    assert_eq!(hits[0].matched_by, "meaning");
+
+    let hits = store.search_memory("when does the test data get reset?", 5, None).await.unwrap();
+    println!("reset: {:?}", hits.iter().map(|h| (&h.key, h.score, &h.matched_by)).collect::<Vec<_>>());
+    assert_eq!(hits.first().map(|h| h.key.as_str()), Some("staging.refresh"));
+
+    let hits = store.search_memory("what is the weather in Lisbon?", 5, None).await.unwrap();
+    println!("unrelated: {:?}", hits.iter().map(|h| (&h.key, h.score, &h.matched_by)).collect::<Vec<_>>());
+    assert!(hits.is_empty(), "an unrelated question finds nothing");
+
+    let tagged = store.search_memory("billing", 5, Some("team")).await.unwrap();
+    assert_eq!(keys(&tagged), ["team.billing-service"]);
+    assert!(store.search_memory("staging", 5, Some("team")).await.unwrap().is_empty());
+
+    // A correction replaces the fact under the same key.
+    store
+        .remember_tagged("team.billing-service", "Team Borealis owns the billing-service.", &["team".into()], "test")
+        .await
+        .unwrap();
+    let hits = store.search_memory("who owns billing?", 5, None).await.unwrap();
+    assert!(hits[0].text.contains("Borealis"));
+    assert_eq!(store.list_memory(Some("team")).await.unwrap().len(), 1);
+
+    // The memory MCP endpoint lists exactly the four memory tools.
+    let router = api::router(store.clone(), TOKEN).unwrap();
+    let rpc = |id: i32, method: &str, params: Value| {
+        Request::builder()
+            .method("POST")
+            .uri("/memory/mcp")
+            .header("Host", "127.0.0.1:47831")
+            .header("Authorization", format!("Bearer {TOKEN}"))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2025-03-26")
+            .body(Body::from(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string()))
+            .unwrap()
+    };
+    let init = json!({"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"jarvis-test","version":"1"}});
+    assert_eq!(router.clone().oneshot(rpc(1, "initialize", init)).await.unwrap().status(), StatusCode::OK);
+    let response = router.clone().oneshot(rpc(2, "tools/list", json!({}))).await.unwrap();
+    let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 100_000).await.unwrap()).unwrap();
+    let mut names: Vec<&str> = value["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["forget", "list_memory", "remember", "search_memory"]);
+    let response = router
+        .clone()
+        .oneshot(rpc(3, "tools/call", json!({"name":"remember","arguments":{"text":"The on-call rotation changes on Wednesdays."}})))
+        .await
+        .unwrap();
+    let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 100_000).await.unwrap()).unwrap();
+    let saved: Value = serde_json::from_str(value["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(saved["key"], "the-on-call-rotation-changes-on");
+
+    // Forgetting deletes it.
+    assert!(store.forget_key("team.billing-service").await.unwrap());
+    assert!(store.search_memory("who owns billing?", 5, None).await.unwrap().iter().all(|h| h.key != "team.billing-service"));
+    assert!(!store.forget_key("team.billing-service").await.unwrap());
+
+    plain.pool.close().await;
+    store.pool.close().await;
+    admin.execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str()).await.unwrap();
+    admin.close().await;
+}

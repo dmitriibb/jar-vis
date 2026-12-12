@@ -28,6 +28,7 @@ pub struct Config {
     pub commands: CommandsCfg,
     pub ui: UiCfg,
     pub models: ModelsCfg,
+    pub memory: MemoryCfg,
     pub log: LogCfg,
 }
 
@@ -246,6 +247,20 @@ impl Default for UiCfg {
 pub struct ModelsCfg {
     /// Empty means `<data>/models`.
     pub dir: String,
+}
+
+/// Long-term memory: Postgres + the knowledge service in Docker, data in `<data>/db`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct MemoryCfg {
+    /// Start the memory containers and register the memory tools in opencode.
+    pub enabled: bool,
+}
+
+impl Default for MemoryCfg {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

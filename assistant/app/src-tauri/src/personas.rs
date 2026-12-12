@@ -315,6 +315,10 @@ fn rendered(config: &Config, report: &mut SyncReport) -> BTreeMap<String, Vec<u8
         }
         out.insert(rel, bytes);
     }
+    // The memory MCP server, merged by opencode with the user's own opencode.jsonc.
+    if let Some(json) = crate::memory::opencode_config(config) {
+        out.insert("opencode.json".into(), json);
+    }
     out
 }
 

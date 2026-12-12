@@ -12,6 +12,9 @@ use crate::{extract, MAX_UPLOAD};
 pub struct Store {
     pub pool: PgPool,
     pub root: PathBuf,
+    /// Set once the local embedding model has loaded; memory search uses
+    /// keywords alone until then.
+    pub embedder: std::sync::Arc<std::sync::OnceLock<crate::embed::Embedder>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +135,7 @@ impl Store {
         Ok(Self {
             pool,
             root: root.canonicalize()?,
+            embedder: Default::default(),
         })
     }
 

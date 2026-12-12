@@ -7,6 +7,7 @@ import type {
   Config,
   ConnectionInfo,
   DownloadProgress,
+  MemoryStatus,
   ModelStatus,
   OpenTarget,
   PermissionReply,
@@ -70,7 +71,9 @@ export const api = {
   copyText: (text: string) => invoke<void>("copy_text", { text }),
   petMenu: () => invoke<void>("pet_menu"),
   openSettings: (tab?: string) => invoke<void>("open_settings", { tab }),
-  openPath: (what: "logs" | "config" | "data") => invoke<void>("open_path", { what }),
+  openPath: (what: "logs" | "config" | "data" | "memory") => invoke<void>("open_path", { what }),
+  memoryStatus: () => invoke<MemoryStatus>("memory_status"),
+  restartMemory: () => invoke<void>("restart_memory"),
 
   connectionTest: () => invoke<ConnectionInfo>("connection_test"),
   wizardInfo: () => invoke<WizardInfo>("wizard_info"),
@@ -85,6 +88,7 @@ export const on = {
   download: (cb: (p: DownloadProgress) => void): Promise<UnlistenFn> =>
     listen<DownloadProgress>("download-progress", (e) => cb(e.payload)),
   configChanged: (cb: (c: Config) => void): Promise<UnlistenFn> => listen<Config>("config-changed", (e) => cb(e.payload)),
+  memoryStatus: (cb: (s: MemoryStatus) => void): Promise<UnlistenFn> => listen<MemoryStatus>("memory-status", (e) => cb(e.payload)),
   settingsTab: (cb: (tab: string) => void): Promise<UnlistenFn> => listen<string>("settings-tab", (e) => cb(e.payload)),
 };
 

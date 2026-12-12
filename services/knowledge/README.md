@@ -3,10 +3,21 @@
 Knowledge imports text, Markdown and text-based PDFs, keeps originals and indexes
 sections with PostgreSQL full-text search. It runs on its own or with [Jarvis
 Server](../server/README.md). OpenCode can retrieve cited passages through MCP.
-Semantic embeddings remain planned.
+Document search is keyword-only; semantic embeddings are used for memory.
 
-Explicit personal memory uses `list_facts`, `remember_fact` and `forget_fact`.
-Corrections reuse a stable key and forgetting deletes the active fact.
+Explicit personal memory uses `list_facts`, `remember_fact` and `forget_fact` on
+`/mcp`. Corrections reuse a stable key and forgetting deletes the active fact.
+
+Jarvis Desktop uses a second MCP endpoint, `/memory/mcp`, with only the memory
+tools: `remember`, `search_memory`, `list_memory` and `forget` (by key, with
+optional tags). Their descriptions carry the memory rules. Memory search fuses
+keyword rank with local-embedding similarity (reciprocal rank fusion) when
+`JARVIS_KNOWLEDGE_EMBED_DIR` names a folder for the model; the model
+(bge-small-en-v1.5, quantized, about 65 MB) is downloaded there once and runs
+in-process through ONNX. Without that variable, or while the model loads, memory
+search uses keywords alone, and facts saved meanwhile are embedded afterwards.
+`/v1/capabilities` reports `memory_search` as `hybrid` or `keyword`. The Desktop
+setup is [`deploy/desktop/compose.yaml`](../../deploy/desktop/compose.yaml).
 Conversation transcripts and backups have separate retention. See
 [deployment and backups](../../deploy/README.md).
 
@@ -99,8 +110,11 @@ This demonstrates agent-selected **keyword retrieval**, without embeddings. The 
 cargo test --locked
 docker compose up -d --wait
 cargo test --locked --test retrieval -- --ignored --nocapture
+cargo test --locked --test memory -- --ignored --nocapture
 cargo clippy --locked --all-targets -- -D warnings
 ```
+
+The memory test downloads the embedding model into `.data/embed` on its first run (or `JARVIS_KNOWLEDGE_EMBED_DIR`), then checks keyword-only search, paraphrase search by meaning, tags, corrections, the `/memory/mcp` tool list and forgetting.
 
 The real-database test creates a uniquely named test database, exercises imports/search/replacement/recovery/deletion and HTTP authentication, then drops that test database. It never resets the development corpus. The PostgreSQL account needs CREATE DATABASE permission (the dev account has it). Set `JARVIS_KNOWLEDGE_TEST_DATABASE_URL` in `.env` to choose a different test PostgreSQL instance. A failed test may leave its `jarvis_test_*` database for inspection.
 

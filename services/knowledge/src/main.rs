@@ -42,6 +42,10 @@ enum Command {
         data_dir: PathBuf,
         #[arg(long, env = "JARVIS_KNOWLEDGE_BIND", default_value = "127.0.0.1:47831")]
         bind: SocketAddr,
+        /// Folder for the local embedding model. Without it memory search uses
+        /// keywords only and no model is downloaded.
+        #[arg(long, env = "JARVIS_KNOWLEDGE_EMBED_DIR")]
+        embed_dir: Option<PathBuf>,
     },
     Capabilities,
     Import {
@@ -90,6 +94,33 @@ enum Command {
     },
 }
 
+/// Load (and on first use download) the embedding model, retrying while
+/// offline, then embed the facts that have no vector yet.
+async fn load_embedder(store: Store, dir: PathBuf) {
+    loop {
+        let attempt = tokio::task::spawn_blocking({
+            let dir = dir.clone();
+            move || jarvis_knowledge::embed::Embedder::load(dir)
+        })
+        .await;
+        match attempt {
+            Ok(Ok(embedder)) => {
+                let _ = store.embedder.set(embedder);
+                tracing::info!(model = jarvis_knowledge::embed::MODEL_NAME, "Embedding model ready");
+                break;
+            }
+            Ok(Err(e)) => tracing::warn!(%e, "Embedding model unavailable; retrying in 10 minutes"),
+            Err(e) => tracing::warn!(%e, "Embedding model task failed; retrying in 10 minutes"),
+        }
+        tokio::time::sleep(Duration::from_secs(600)).await;
+    }
+    match store.backfill_embeddings().await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(facts = n, "Embedded saved facts"),
+        Err(e) => tracing::warn!(%e, "Could not embed saved facts"),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // Load only this working directory's configuration, preserving process overrides.
@@ -112,9 +143,13 @@ async fn main() -> Result<()> {
         database_url,
         data_dir,
         bind,
+        embed_dir,
     } = args.command
     {
         let store = Store::connect(&database_url, data_dir).await?;
+        if let Some(dir) = embed_dir {
+            tokio::spawn(load_embedder(store.clone(), dir));
+        }
         let app = jarvis_knowledge::api::router(store.clone(), &token)?;
         let listener = tokio::net::TcpListener::bind(bind).await?;
         tracing::info!(%bind, "Knowledge service listening; no OpenCode, Jarvis Server, or model required");

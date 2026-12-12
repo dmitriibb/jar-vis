@@ -28,7 +28,7 @@ For development without native speech dependencies, use `npm run tauri dev -- --
 
 - First launch sets up the data and projects folders, OpenCode, permissions, a push-to-talk key, and speech models. The default hotkey is Right Ctrl on Windows and Right Command on macOS.
 - Hold the hotkey to record. A second key cancels the recording. Holding the hotkey while Jar-vis speaks interrupts playback. Typed prompts use the same session.
-- Click the pet to show or hide the panel, double-click to repeat the last reply, and right-click for the menu. The panel switches sessions, models, and eligible OpenCode agents. Resolve permission prompts in the panel or by voice.
+- Click the pet to show or hide the panel, double-click to repeat the last reply, and right-click for the menu. The panel's 🧠 drawer switches the agent, model and thinking level. Resolve permission prompts in the panel or by voice.
 - Whole-utterance commands include “stop,” “mute,” “unmute,” and “repeat.” “Start new session” can be followed by the first prompt. While a turn is active, a new recording queues a prompt.
 - Desktop can schedule one-off and repeating prompts in the session that requested them. It must be running to execute them. A missed run fires once when the app returns. Repeating tasks default to 24 hours, and a scheduled response cannot create more tasks. See the [scheduling rules](assistant/agents/_schedule-rules.md).
 
@@ -38,8 +38,17 @@ Desktop settings live in `%APPDATA%\jarvis\config.toml` on Windows and `~/Librar
 
 ### Folders
 
-- **Data folder:** Jar-vis's own files: notes, speech models, personality overrides and pets. Choose it in the first-launch wizard; Settings → General can move it (copy, check, switch) or switch to another one. It must be outside this repository, and its `README.md` describes the layout.
+- **Data folder:** Jar-vis's own files: notes, the memory database, speech models, personality overrides and pets. Choose it in the first-launch wizard; Settings → General can move it (copy, check, switch) or switch to another one. It must be outside this repository, and its `README.md` describes the layout.
 - **Projects folder:** new voice sessions start here, usually where your repositories are cloned.
+
+### Memory
+
+- Say "remember that…" and Jarvis saves the fact; later questions look it up by meaning, so "who maintains invoicing?" finds "Team Atlas owns billing-service". "Forget…" deletes a fact. Jarvis saves only when asked and never stores secrets.
+- Memory is a local Postgres with pgvector plus the [knowledge service](services/knowledge/README.md), run with Docker Desktop. Embeddings are computed locally (bge-small-en-v1.5); nothing leaves the computer.
+- Desktop writes `compose.yaml` and a generated `.env` (database password and service token) into the data folder's `db/`, starts the containers when memory is down, and writes a daily `pg_dump` into `db/backups/`, keeping seven. Settings → General shows the status and can turn memory off.
+- The tools reach OpenCode through `~/.config/opencode/opencode.json`, a file Desktop owns and tracks in `jarvis-managed.json`; OpenCode merges it with your own `opencode.jsonc`. Without memory, Jarvis falls back to notes.
+- The service image `jarvis-knowledge:local` is built from this repository: a dev build does it on first start, or run `docker build -t jarvis-knowledge:local -f deploy/Dockerfile.knowledge .` from the repository root.
+- Docker Desktop asks once to share the `db/` folder, and remembers it. If you move the data folder and later delete the old one, choose "Remove from configuration" when Docker asks.
 
 ### Personalities, skills, and speech models
 

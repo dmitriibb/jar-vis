@@ -1,5 +1,6 @@
 pub mod api;
 pub mod attachments;
+pub mod embed;
 pub mod extract;
 pub mod mcp;
 pub mod memory;

@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, keyLabel, on } from "../lib/ipc";
-  import type { Config, ConnectionInfo, Personality, Snapshot, Toast } from "../lib/types";
+  import type { Config, ConnectionInfo, MemoryStatus, Personality, Snapshot, Toast } from "../lib/types";
   import KeyRecorder from "./KeyRecorder.svelte";
   import ModelList from "./ModelList.svelte";
   import Sessions from "./Sessions.svelte";
@@ -47,7 +47,9 @@
           config = c;
         }
       }),
+      on.memoryStatus((m) => (memory = m)),
     ];
+    api.memoryStatus().then((m) => (memory = m));
     api.getConfig().then((c) => {
       saved = JSON.stringify(c);
       config = c;
@@ -81,6 +83,22 @@
         status = `Not saved: ${e}`;
       }
     }, 400);
+  });
+
+  let memory = $state<MemoryStatus>({ state: "off" });
+  // One plain sentence per state, with what to do about it.
+  const memoryText = $derived.by(() => {
+    switch (memory.state) {
+      case "off": return config?.memory.enabled ? "Waiting for a data folder." : "Off.";
+      case "noDocker": return `${memory.detail}. Start Docker Desktop; memory starts by itself within a minute.`;
+      case "noImage": return "The memory image is not built yet. Run the installer again to build it.";
+      case "starting": return `Starting: ${memory.detail}…`;
+      case "running":
+        return memory.search === "hybrid"
+          ? "Running. Searches by meaning and keywords."
+          : "Running. Keyword search only until the embedding model has loaded.";
+      case "error": return memory.detail;
+    }
   });
 
   let movingData = $state(false);
@@ -161,6 +179,24 @@
           </div>
           <small>New voice sessions start here, usually where your repositories are cloned.</small>
         </label>
+        <div class="field">
+          <span>Memory</span>
+          <label class="check">
+            <input type="checkbox" bind:checked={config.memory.enabled} />
+            Remember facts when you ask ("remember that…") and look them up later
+          </label>
+          <small class:ok={memory.state === "running"} class:warn={memory.state === "error" || memory.state === "noDocker" || memory.state === "noImage"}>
+            {memoryText}
+          </small>
+          <div class="inline">
+            <button disabled={!config.memory.enabled} onclick={() => api.restartMemory()}>Check now</button>
+            <button disabled={!config.data_dir} onclick={() => api.openPath("memory")}>Open database folder</button>
+          </div>
+          <small>
+            A local database in Docker, kept in the data folder's <code>db/</code> with a daily backup in
+            <code>db/backups/</code>. Nothing leaves this computer.
+          </small>
+        </div>
         <div class="field">
           <span>Push-to-talk key</span>
           <KeyRecorder bind:value={config.hotkey.key} />

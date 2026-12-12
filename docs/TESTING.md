@@ -16,6 +16,10 @@ Run from `assistant/app/src-tauri`.
 
 Frontend types: `npm run check` in `assistant/app`.
 
+Memory service, from `services/knowledge` with its development database (`docker compose up -d --wait`):
+`cargo test --locked --test memory -- --ignored --nocapture` covers keyword and meaning search, tags, corrections, the
+`/memory/mcp` tools and forgetting. It downloads the 65 MB embedding model on the first run.
+
 CI (`.github/workflows/ci.yml`) runs the frontend check, `cargo test --lib` and a debug build on Windows and macOS (Apple
 Silicon) for every push and pull request, plus the Web, Server and Knowledge tests on Linux. Live tests do not run in CI.
 
@@ -36,6 +40,7 @@ Silicon) for every push and pull request, plus the Web, Server and Knowledge tes
 | 2026-12-11 | Windows 11 x64 | rustc 1.100.1, LLVM 20.1.8, CMake 4.4.4, Visual Studio 2026, Node 24, OpenCode 2.5.1 | `cargo test --lib` 79 passed. `opencode_round_trip`, `speech_round_trip` and `whisper_handles_silence` passed. `npm run check` 0 errors. `tauri dev` starts and connects to OpenCode. Physical push-to-talk voice round trip works. |
 | 2026-12-11 | Windows 11 x64 | same, after P1 | `cargo test --lib` 91 passed. Live `opencode_round_trip` with the global `jarvis` agent passed. Physical voice check: a new session starts in the projects folder with `jarvis`, and "Note that …" writes the data folder's `notes/` without a permission prompt. |
 | 2026-12-11 | Windows 11 x64 | same, after P2 | `cargo test --lib` 91 passed, live `opencode_round_trip` passed, `npm run check` 0 errors. The brain drawer works in the real panel: agent, model and thinking level switch, and the choice survives a restart. |
+| 2026-12-12 | Windows 11 x64 | same, Docker Desktop 29.10 (VMM) | `cargo test --lib` 94 passed; knowledge `cargo test`, clippy, `retrieval` and `memory` real-database tests passed. Postgres on a Windows bind mount survives container removal. Desktop starts memory, registers `jarvis_memory` in OpenCode, writes a daily backup. Jarvis sessions: remember, recall by a reworded question, forget, all without permission prompts. |
 
 ## Manual checklist
 
@@ -118,6 +123,18 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
 - [x] 🧠 lists agents with the Jar-vis personality first and marked default, then models by provider.
 - [x] Thinking shows only for a model with variants. A model without the current level resets it to default.
 - [x] A new agent, model or thinking level applies to the next prompt and is still selected after a restart.
+
+### Memory
+
+- [x] With Docker running, Desktop creates `db/` in the data folder, starts the containers and shows "Running" in
+      Settings → General. Docker asks once to share `db/`.
+- [x] OpenCode lists `jarvis_memory` as connected; `~/.config/opencode/opencode.json` is in `jarvis-managed.json`.
+- [x] "Remember that …" saves a fact; a reworded question in a new session finds it; "forget …" deletes it.
+- [x] The data survives `docker compose down` in `db/`, and Desktop starts memory again within a minute.
+- [x] A backup appears in `db/backups/`.
+- [ ] Turning memory off in Settings stops the containers and removes `opencode.json`; turning it on restores both.
+- [ ] Move to… with memory running stops the database, copies it, and memory comes back from the new folder.
+- [ ] With Docker stopped, voice still works and Jarvis falls back to notes.
 
 ### Attach mode
 

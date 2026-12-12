@@ -35,6 +35,10 @@ pub struct App {
     pub snapshot: RwLock<Snapshot>,
     /// The disabled status line at the top of the tray menu.
     pub tray_status: Mutex<Option<MenuItem<Wry>>>,
+    /// Long-term memory, as last checked by the memory supervisor.
+    pub memory: RwLock<crate::memory::Status>,
+    /// Wakes the memory supervisor for an immediate check.
+    pub memory_wake: tokio::sync::Notify,
 }
 
 impl App {
@@ -50,6 +54,14 @@ impl App {
             ToastLevel::Info => tracing::info!("{text}"),
         }
         let _ = self.handle.emit("toast", Toast { level, text });
+    }
+
+    pub fn set_memory(&self, status: crate::memory::Status) {
+        if *self.memory.read() != status {
+            tracing::info!("memory: {status:?}");
+            *self.memory.write() = status.clone();
+            let _ = self.handle.emit("memory-status", &status);
+        }
     }
 
     /// Update the persisted state and write it to disk.

@@ -10,6 +10,7 @@ pub mod datadir;
 pub mod hotkey;
 pub mod ipc;
 pub mod launch;
+pub mod memory;
 pub mod models;
 pub mod orchestrator;
 pub mod personas;
@@ -92,6 +93,8 @@ fn setup(handle: &tauri::AppHandle, loaded: config::Loaded) -> anyhow::Result<()
         tts,
         hotkey: hotkey.clone(),
         tray_status: Mutex::new(None),
+        memory: RwLock::new(memory::Status::Off),
+        memory_wake: tokio::sync::Notify::new(),
     });
     handle.manage(app.clone());
 
@@ -113,6 +116,7 @@ fn setup(handle: &tauri::AppHandle, loaded: config::Loaded) -> anyhow::Result<()
         app.toast(ToastLevel::Warn, warning);
     }
 
+    tauri::async_runtime::spawn(memory::supervise(app.clone()));
     let orchestrator = Orchestrator::new(app.clone(), rx);
     tauri::async_runtime::spawn(async move {
         app.backend.start();
@@ -142,6 +146,8 @@ pub fn run() {
             ipc::get_config,
             ipc::save_config,
             ipc::set_data_dir,
+            ipc::memory_status,
+            ipc::restart_memory,
             ipc::reset_config,
             ipc::set_personality,
             ipc::set_muted,
