@@ -247,7 +247,7 @@
           </select>
         </label>
         <h3>Speech recognition model</h3>
-        <p class="muted">English-only Whisper models, run on this machine. Audio never leaves it.</p>
+        <p class="muted">English-only models, run on this machine. Audio never leaves it. Parakeet shows your words while you speak; Whisper waits until you let go.</p>
         <ModelList kind="stt" bind:selected={config.stt.model} />
         <label class="field">
           <span>Vocabulary (terms you use often; improves recognition)</span>

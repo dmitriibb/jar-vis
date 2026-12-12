@@ -26,7 +26,7 @@ pub enum ModelKind {
 pub struct CatalogEntry {
     pub id: String,
     pub kind: ModelKind,
-    /// `whisper`, `piper` or `kokoro`.
+    /// `whisper`, `parakeet`, `moonshine`, `piper` or `kokoro`.
     pub engine: String,
     pub display: String,
     pub url: String,
@@ -35,10 +35,11 @@ pub struct CatalogEntry {
     pub sha256: String,
     pub size_mb: u32,
     pub ram_mb_est: u32,
-    /// STT: the model file name.
+    /// STT (Whisper): the model file name.
     #[serde(default)]
     pub file: Option<String>,
-    /// TTS: the top-level folder inside the downloaded archive.
+    /// TTS and sherpa-onnx STT: the top-level folder inside the downloaded
+    /// archive. The model is installed as a folder.
     #[serde(default)]
     pub archive_root: Option<String>,
     #[serde(default)]
@@ -63,7 +64,9 @@ pub fn parse_catalog(json: &str) -> Result<Vec<CatalogEntry>> {
     let entries: Vec<CatalogEntry> = serde_json::from_str(json)?;
     for e in &entries {
         match e.kind {
-            ModelKind::Stt if e.file.is_none() => bail!("catalog entry {} has no file", e.id),
+            ModelKind::Stt if e.file.is_none() && e.archive_root.is_none() => {
+                bail!("catalog entry {} has neither file nor archive_root", e.id)
+            }
             ModelKind::Tts if e.archive_root.is_none() => bail!("catalog entry {} has no archive_root", e.id),
             _ => {}
         }
@@ -101,18 +104,19 @@ impl ModelManager {
         self.catalog.iter().find(|e| e.id == id)
     }
 
-    /// Where a model lives on disk: a file for STT, a folder for TTS.
+    /// Where a model lives on disk: a file for Whisper, a folder for the rest.
     fn location(&self, entry: &CatalogEntry) -> PathBuf {
-        match entry.kind {
-            ModelKind::Stt => self.dir().join("stt").join(entry.file.as_deref().unwrap_or(&entry.id)),
-            ModelKind::Tts => self.dir().join("tts").join(&entry.id),
+        match (entry.kind, &entry.file) {
+            (ModelKind::Stt, Some(file)) => self.dir().join("stt").join(file),
+            (ModelKind::Stt, None) => self.dir().join("stt").join(&entry.id),
+            (ModelKind::Tts, _) => self.dir().join("tts").join(&entry.id),
         }
     }
 
     pub fn is_installed(&self, id: &str) -> bool {
-        self.entry(id).is_some_and(|e| match e.kind {
-            ModelKind::Stt => self.location(e).is_file(),
-            ModelKind::Tts => self.location(e).join("tokens.txt").is_file(),
+        self.entry(id).is_some_and(|e| {
+            let path = self.location(e);
+            if e.archive_root.is_some() { path.join("tokens.txt").is_file() } else { path.is_file() }
         })
     }
 
@@ -134,11 +138,11 @@ impl ModelManager {
             .collect()
     }
 
-    /// Path of an installed STT model.
+    /// Path of an installed STT model: a Whisper file, or a sherpa-onnx folder.
     pub fn stt_path(&self, id: &str) -> Result<PathBuf> {
         let entry = self.entry(id).filter(|e| e.kind == ModelKind::Stt).ok_or_else(|| anyhow!("unknown STT model \"{id}\""))?;
         let path = self.location(entry);
-        if !path.is_file() {
+        if !self.is_installed(id) {
             bail!("the speech model \"{id}\" is not downloaded yet — get it in Settings → Voice input");
         }
         Ok(path)
@@ -209,8 +213,8 @@ mod tests {
             assert!(e.sha256.is_empty() || e.sha256.len() == 64, "{}", e.id);
             assert!(e.size_mb > 0);
         }
-        // English only: no multilingual-only STT default.
-        assert!(cfg.stt.model.contains(".en"));
+        // English only: the default is an English model (Parakeet TDT v2 is English-only).
+        assert_eq!(catalog.iter().find(|e| e.id == cfg.stt.model).unwrap().engine, "parakeet");
     }
 
     #[test]
@@ -230,6 +234,13 @@ mod tests {
         std::fs::write(root.join("stt/ggml-base.en-q5_1.bin"), b"x").unwrap();
         assert!(m.is_installed("base.en-q5_1"));
         assert!(m.stt_path("base.en-q5_1").is_ok());
+
+        // A sherpa-onnx speech model is a folder with tokens.txt.
+        let parakeet = root.join("stt/parakeet-tdt-110m-int8");
+        std::fs::create_dir_all(&parakeet).unwrap();
+        assert!(!m.is_installed("parakeet-tdt-110m-int8"));
+        std::fs::write(parakeet.join("tokens.txt"), b"x").unwrap();
+        assert_eq!(m.stt_path("parakeet-tdt-110m-int8").unwrap(), parakeet);
 
         let voice_dir = root.join("tts/piper-en_US-lessac-medium");
         std::fs::create_dir_all(&voice_dir).unwrap();

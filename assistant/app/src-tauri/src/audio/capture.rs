@@ -30,6 +30,21 @@ impl Captured {
 pub struct Recorder {
     stop: mpsc::Sender<()>,
     thread: Option<JoinHandle<Captured>>,
+    tap: Tap,
+}
+
+/// Read access to the audio recorded so far, for live transcription.
+#[derive(Clone)]
+pub struct Tap {
+    buffer: Arc<Mutex<Vec<f32>>>,
+    pub sample_rate: u32,
+}
+
+impl Tap {
+    /// A copy of everything recorded so far, at the device's sample rate.
+    pub fn snapshot(&self) -> Vec<f32> {
+        self.buffer.lock().clone()
+    }
 }
 
 pub fn list_input_devices() -> Vec<String> {
@@ -60,13 +75,14 @@ impl Recorder {
         on_level: impl Fn(f32) + Send + 'static,
     ) -> Result<Recorder> {
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<u32>>();
         let device_name = device_name.to_string();
+        let shared = Arc::new(Mutex::new(Vec::<f32>::new()));
+        let buffer = shared.clone();
 
         let thread = std::thread::Builder::new()
             .name("jarvis-capture".into())
             .spawn(move || {
-                let buffer = Arc::new(Mutex::new(Vec::<f32>::new()));
                 let mut sample_rate = 0;
                 let stream = open_stream(&device_name, max_seconds, buffer.clone(), on_level).map(|(s, rate)| {
                     sample_rate = rate;
@@ -74,7 +90,7 @@ impl Recorder {
                 });
                 match stream {
                     Ok(stream) => {
-                        let _ = ready_tx.send(Ok(()));
+                        let _ = ready_tx.send(Ok(sample_rate));
                         // Block until `finish`, `cancel`, or the handle is dropped.
                         let _ = stop_rx.recv();
                         drop(stream);
@@ -89,10 +105,16 @@ impl Recorder {
             .context("start capture thread")?;
 
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(())) => Ok(Recorder { stop: stop_tx, thread: Some(thread) }),
+            Ok(Ok(sample_rate)) => {
+                Ok(Recorder { stop: stop_tx, thread: Some(thread), tap: Tap { buffer: shared, sample_rate } })
+            }
             Ok(Err(e)) => Err(e),
             Err(_) => bail!("the microphone did not start in time"),
         }
+    }
+
+    pub fn tap(&self) -> Tap {
+        self.tap.clone()
     }
 
     /// Stop recording and return what was captured.

@@ -86,7 +86,7 @@ pub struct SttCfg {
 impl Default for SttCfg {
     fn default() -> Self {
         Self {
-            model: "base.en-q5_1".into(),
+            model: "parakeet-tdt-0.6b-v2-int8".into(),
             preload: true,
             unload_after_idle_minutes: 0,
             min_seconds: 0.35,
@@ -512,7 +512,7 @@ mod tests {
         let c: Config = toml::from_str("[tts]\nspeed = 1.2\n").unwrap();
         assert_eq!(c.tts.speed, 1.2);
         assert_eq!(c.tts.voice, "piper-en_US-lessac-medium");
-        assert_eq!(c.stt.model, "base.en-q5_1");
+        assert_eq!(c.stt.model, "parakeet-tdt-0.6b-v2-int8");
         assert!(c.audio.tts_enabled);
     }
 

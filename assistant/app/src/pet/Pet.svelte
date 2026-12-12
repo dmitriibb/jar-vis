@@ -49,7 +49,8 @@
       case "transcribing":
         return { text: "transcribing…", kind: "info" };
       case "listening":
-        return { text: "listening", kind: "info" };
+        // Live text from fast speech models while the key is held.
+        return { text: snap.detail ? `“${snap.detail}”` : "listening", kind: "info" };
       case "offline":
         return { text: snap.detail ?? "offline", kind: "warn" };
       default:

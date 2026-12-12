@@ -1,6 +1,10 @@
 //! Speech to text. The engine runs in-process and is called from blocking threads.
 
 pub mod filter;
+pub mod segment;
+pub mod vocab;
+#[cfg(feature = "stt-sherpa")]
+pub mod sherpa;
 #[cfg(feature = "stt-whisper")]
 pub mod whisper;
 
@@ -36,7 +40,13 @@ impl SttEngine for NoStt {
     }
 }
 
-fn new_engine() -> Box<dyn SttEngine> {
+/// A Whisper model is a file; a sherpa-onnx model (Parakeet, Moonshine) is a folder.
+fn new_engine(model_path: &Path) -> Box<dyn SttEngine> {
+    #[cfg(feature = "stt-sherpa")]
+    if model_path.is_dir() {
+        return Box::new(sherpa::SherpaEngine::default());
+    }
+    let _ = model_path;
     #[cfg(feature = "stt-whisper")]
     {
         Box::new(whisper::WhisperEngine::default())
@@ -45,6 +55,12 @@ fn new_engine() -> Box<dyn SttEngine> {
     {
         Box::new(NoStt)
     }
+}
+
+/// Whether `model_path` decodes fast enough to re-run on the audio so far while
+/// the user speaks (sherpa-onnx models do; Whisper's 30 s window does not).
+pub fn supports_live_text(model_path: &Path) -> bool {
+    cfg!(feature = "stt-sherpa") && model_path.is_dir()
 }
 
 struct Inner {
@@ -60,7 +76,7 @@ pub struct SttService {
 
 impl Default for SttService {
     fn default() -> Self {
-        Self { inner: Mutex::new(Inner { engine: new_engine(), loaded: None, last_used: Instant::now() }) }
+        Self { inner: Mutex::new(Inner { engine: new_engine(Path::new("")), loaded: None, last_used: Instant::now() }) }
     }
 }
 
@@ -73,6 +89,8 @@ impl SttService {
         }
         inner.engine.unload();
         inner.loaded = None;
+        // The engine follows the model: Whisper for a file, sherpa-onnx for a folder.
+        inner.engine = new_engine(model_path);
         let started = Instant::now();
         inner.engine.load(model_path)?;
         inner.loaded = Some(model_path.to_path_buf());
@@ -90,6 +108,16 @@ impl SttService {
         inner.last_used = Instant::now();
         tracing::debug!("transcribed {:.1}s of audio in {:?}", pcm.len() as f32 / 16_000.0, started.elapsed());
         Ok(text)
+    }
+
+    /// Like `transcribe`, but gives up at once when the engine is busy or the
+    /// model is not loaded yet. Used for live text while recording.
+    pub fn try_transcribe(&self, model_path: &Path, pcm: &[f32], vocabulary: &str) -> Option<String> {
+        let mut inner = self.inner.try_lock()?;
+        if inner.loaded.as_deref() != Some(model_path) || !inner.engine.is_loaded() {
+            return None;
+        }
+        inner.engine.transcribe(pcm, vocabulary).ok()
     }
 
     pub fn is_loaded(&self) -> bool {

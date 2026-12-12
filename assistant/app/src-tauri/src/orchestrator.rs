@@ -35,6 +35,8 @@ pub enum Event {
     PetPttUp(PetPttSource),
     /// Recognized speech, or text typed into the panel (`typed`).
     Transcript { text: String, typed: bool },
+    /// What has been recognized so far while the key is held.
+    LiveText { recording: u64, text: String },
     SttFailed(String),
     SpeechEnded { generation: u64, end: SpeechEnd },
     ClearError(u64),
@@ -98,6 +100,16 @@ impl Outgoing {
     }
 }
 
+/// Speech decoded while the key is still held: the recording up to `until`
+/// (samples at the device rate) is final, and `parts` is its text.
+#[derive(Default)]
+struct Settled {
+    until: usize,
+    parts: Vec<String>,
+    /// The key was released: the final decode owns the rest.
+    closed: bool,
+}
+
 pub struct Orchestrator {
     app: Arc<App>,
     rx: mpsc::UnboundedReceiver<Event>,
@@ -105,6 +117,12 @@ pub struct Orchestrator {
     overlay: Overlay,
     error_generation: u64,
     recorder: Option<Recorder>,
+    /// Counts recordings, so live text from an earlier one is ignored.
+    recording: u64,
+    /// Recognized so far in the current recording, shown while listening.
+    live_text: Option<String>,
+    /// The part of the current recording already decoded for good.
+    settled: Option<Arc<parking_lot::Mutex<Settled>>>,
     ptt_source: Option<PttSource>,
     /// A turn is running in the current session.
     turn_active: bool,
@@ -145,6 +163,9 @@ impl Orchestrator {
             overlay: Overlay::None,
             error_generation: 0,
             recorder: None,
+            recording: 0,
+            live_text: None,
+            settled: None,
             ptt_source: None,
             turn_active: false,
             own_turn: false,
@@ -213,7 +234,7 @@ impl Orchestrator {
 
     fn phase(&self) -> (&'static str, Option<String>) {
         match &self.overlay {
-            Overlay::Listening => ("listening", None),
+            Overlay::Listening => ("listening", self.live_text.clone()),
             Overlay::Transcribing => ("transcribing", None),
             Overlay::Sending => ("sending", None),
             Overlay::Error(message) => ("error", Some(message.clone())),
@@ -340,6 +361,11 @@ impl Orchestrator {
             Event::PetPttDown(source) => self.ptt_down(PttSource::Pet(source)),
             Event::PetPttUp(source) => self.ptt_up(PttSource::Pet(source)),
             Event::Transcript { text, typed } => self.on_transcript(text, typed).await,
+            Event::LiveText { recording, text } => {
+                if self.overlay == Overlay::Listening && recording == self.recording {
+                    self.live_text = Some(text).filter(|t| !t.trim().is_empty());
+                }
+            }
             Event::SttFailed(message) => {
                 self.overlay = Overlay::None;
                 self.fail(message);
@@ -414,6 +440,9 @@ impl Orchestrator {
         });
         match started {
             Ok(recorder) => {
+                self.recording += 1;
+                self.live_text = None;
+                self.settled = self.start_live_text(&recorder);
                 self.recorder = Some(recorder);
                 self.ptt_source = Some(source);
                 self.overlay = Overlay::Listening;
@@ -430,6 +459,10 @@ impl Orchestrator {
             if let Some(recorder) = self.recorder.take() {
                 recorder.cancel();
             }
+            if let Some(settled) = self.settled.take() {
+                settled.lock().closed = true;
+            }
+            self.live_text = None;
             self.ptt_source = None;
             self.overlay = Overlay::None;
         }
@@ -441,6 +474,8 @@ impl Orchestrator {
         }
         self.ptt_source = None;
         self.overlay = Overlay::None;
+        self.live_text = None;
+        let settled = self.settled.take();
         let Some(recorder) = self.recorder.take() else { return };
         let captured = match recorder.finish() {
             Ok(c) => c,
@@ -465,14 +500,108 @@ impl Orchestrator {
         self.overlay = Overlay::Transcribing;
         let stt = self.app.stt.clone();
         let tx = self.app.tx.clone();
+        let started = std::time::Instant::now();
         tokio::task::spawn_blocking(move || {
-            let result = resample::to_16k(&captured.samples, captured.sample_rate)
-                .and_then(|pcm| stt.transcribe(&model, &pcm, &cfg.stt.vocabulary));
+            let terms = stt::vocab::terms(&cfg.stt.vocabulary, &cfg.workspace_dir());
+            // Wait for a segment being decoded right now, then keep what is settled.
+            let (until, mut parts) = settled
+                .map(|settled| {
+                    let mut settled = settled.lock();
+                    settled.closed = true;
+                    (settled.until, std::mem::take(&mut settled.parts))
+                })
+                .unwrap_or_default();
+            // Only the audio after the last settled pause is left to decode.
+            let rest = &captured.samples[until.min(captured.samples.len())..];
+            let result = if rest.len() < captured.sample_rate as usize / 5 {
+                Ok(String::new())
+            } else {
+                resample::to_16k(rest, captured.sample_rate)
+                    .and_then(|pcm| stt.transcribe(&model, &pcm, &cfg.stt.vocabulary))
+            };
+            let result = result.map(|tail| {
+                parts.push(tail);
+                stt::vocab::correct(&stt::segment::join(parts.iter().map(String::as_str)), &terms)
+            });
+            tracing::info!(
+                "transcribed {:.1} s of speech ({:.1} s of it while held) {:.2} s after release",
+                captured.seconds(),
+                until as f32 / captured.sample_rate.max(1) as f32,
+                started.elapsed().as_secs_f32()
+            );
             let _ = tx.send(match result {
                 Ok(text) => Event::Transcript { text, typed: false },
                 Err(e) => Event::SttFailed(format!("Transcription failed: {e:#}")),
             });
         });
+    }
+
+    /// Every 0.6 s while the key is held, for models fast enough to do it:
+    /// settle the speech up to the latest pause for good, and re-decode the
+    /// rest to show live text. Stops by itself when the recording ends.
+    fn start_live_text(&self, recorder: &Recorder) -> Option<Arc<parking_lot::Mutex<Settled>>> {
+        let cfg = self.cfg();
+        let model = self.app.models.stt_path(&cfg.stt.model).ok()?;
+        if !stt::supports_live_text(&model) {
+            return None;
+        }
+        let settled = Arc::new(parking_lot::Mutex::new(Settled::default()));
+        let shared = settled.clone();
+        let tap = recorder.tap();
+        let recording = self.recording;
+        let app = self.app.clone();
+        tokio::spawn(async move {
+            let terms = stt::vocab::terms(&cfg.stt.vocabulary, &cfg.workspace_dir());
+            let mut decoded = 0;
+            loop {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                let samples = tap.snapshot();
+                // The recording ended (the tap is emptied) or nothing new arrived.
+                if samples.len() <= decoded || app.snapshot.read().state != "listening" {
+                    if samples.is_empty() || app.snapshot.read().state != "listening" {
+                        break;
+                    }
+                    continue;
+                }
+                decoded = samples.len();
+                if (samples.len() as u32) < tap.sample_rate / 2 {
+                    continue;
+                }
+                let stt = app.stt.clone();
+                let (model, terms, rate) = (model.clone(), terms.clone(), tap.sample_rate);
+                let settled = shared.clone();
+                let text = tokio::task::spawn_blocking(move || {
+                    let (until, mut parts) = {
+                        let mut settled = settled.lock();
+                        if settled.closed {
+                            return None;
+                        }
+                        let rest = &samples[settled.until..];
+                        if let Some(cut) = stt::segment::find_pause(rest, rate) {
+                            // Decoded once, kept for good: the final decode skips it.
+                            let pcm = resample::to_16k(&rest[..cut], rate).ok()?;
+                            let text = stt.transcribe(&model, &pcm, "").ok()?;
+                            settled.parts.push(text);
+                            settled.until += cut;
+                        }
+                        (settled.until, settled.parts.clone())
+                    };
+                    let rest = &samples[until..];
+                    if rest.len() >= rate as usize / 2 {
+                        let pcm = resample::to_16k(rest, rate).ok()?;
+                        parts.push(stt.try_transcribe(&model, &pcm, "")?);
+                    }
+                    Some(stt::vocab::correct(&stt::segment::join(parts.iter().map(String::as_str)), &terms))
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(text) = text {
+                    app.send(Event::LiveText { recording, text });
+                }
+            }
+        });
+        Some(settled)
     }
 
     fn preload_stt(&self) {

@@ -478,6 +478,9 @@
         {/if}
       </p>
     {/if}
+    {#if snap?.state === "listening" && snap.detail}
+      <p class="live" title="Recognized so far">🎙 {snap.detail}</p>
+    {/if}
     {#each snap?.history ?? [] as e, i (e.time + ":" + i)}
       {@const last = i === (snap?.history.length ?? 0) - 1}
       <article class:old={!last}>
@@ -960,6 +963,11 @@
     overflow-x: auto;
     user-select: text;
     -webkit-user-select: text;
+  }
+  .live {
+    order: 1;
+    color: var(--accent);
+    font-size: 13px;
   }
   .stream {
     color: var(--muted);

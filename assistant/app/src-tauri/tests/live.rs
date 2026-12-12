@@ -20,6 +20,11 @@ fn repo_root() -> PathBuf {
 }
 
 /// Strip the `\\?\` prefix Windows adds when canonicalizing.
+/// Models come from JARVIS_MODELS_DIR (default: the repository's `models/`).
+fn models_dir() -> PathBuf {
+    std::env::var("JARVIS_MODELS_DIR").map(PathBuf::from).unwrap_or_else(|_| plain(repo_root().join("models")))
+}
+
 fn plain(path: PathBuf) -> PathBuf {
     let s = path.to_string_lossy().into_owned();
     PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
@@ -100,7 +105,7 @@ async fn opencode_round_trip() {
     result.expect("round trip");
 }
 
-#[cfg(all(feature = "stt-whisper", feature = "tts-sherpa"))]
+#[cfg(all(feature = "stt-sherpa", feature = "tts-sherpa"))]
 #[tokio::test]
 #[ignore]
 async fn speech_round_trip() {
@@ -111,7 +116,7 @@ async fn speech_round_trip() {
     use jar_vis_lib::tts::TtsEngine;
 
     let cfg = Config::default();
-    let models = ModelManager::new(plain(repo_root().join("models")));
+    let models = ModelManager::new(models_dir());
     for id in [cfg.stt.model.as_str(), cfg.tts.voice.as_str()] {
         if !models.is_installed(id) {
             println!("downloading {id}…");
@@ -162,8 +167,8 @@ fn whisper_handles_silence() {
     use jar_vis_lib::models::ModelManager;
     use jar_vis_lib::stt::{filter, SttService};
 
-    let models = ModelManager::new(plain(repo_root().join("models")));
-    let model = models.stt_path(&Config::default().stt.model).expect("run speech_round_trip first to download the model");
+    let models = ModelManager::new(models_dir());
+    let model = models.stt_path("base.en-q5_1").expect("install Whisper base.en (Settings → Voice input) first");
     let stt = SttService::default();
     stt.ensure_loaded(&model).expect("load");
     let started = std::time::Instant::now();
@@ -188,7 +193,7 @@ async fn voice_latency() {
     use jar_vis_lib::tts::sherpa::SherpaEngine;
     use jar_vis_lib::tts::TtsEngine;
 
-    let dir = std::env::var("JARVIS_MODELS_DIR").map(PathBuf::from).unwrap_or_else(|_| plain(repo_root().join("models")));
+    let dir = models_dir();
     let models = ModelManager::new(dir.clone());
     for id in std::env::var("JARVIS_DOWNLOAD_VOICES").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()) {
         if !models.is_installed(id) {

@@ -8,9 +8,10 @@ Run from `assistant/app/src-tauri`.
 |---|---|---|
 | `cargo test --lib` | Voice command parsing, reply splitting, speech sanitizing, hallucination filter, config, persona sync, pet skins, model catalog and archive extraction, opencode event and message parsing | Nothing |
 | `cargo test --test live opencode_round_trip -- --ignored --nocapture` | Service discovery, auth, event stream, agents, session create / list / prompt / delete | opencode running and signed in |
-| `cargo test --test live speech_round_trip -- --ignored --nocapture` | Model download and checksum, Piper synthesis, resampling, Whisper transcription | Network on first run (130 MB) |
-| `cargo test --test live whisper_handles_silence -- --ignored --nocapture` | Silence is dropped, and Whisper is built optimized | The speech model from the test above |
+| `cargo test --release --test live speech_round_trip -- --ignored --nocapture` | Model download and checksum, Piper synthesis, resampling, transcription with the default model (Parakeet) | Network on first run (about 550 MB), or `JARVIS_MODELS_DIR` pointing at installed models |
+| `cargo test --release --test live whisper_handles_silence -- --ignored --nocapture` | Silence is dropped, and Whisper is built optimized | Whisper base.en in `JARVIS_MODELS_DIR` |
 | `cargo test --test live voice_latency -- --ignored --nocapture` | Per installed voice: load time, time to first audio of a sentence, real-time factor (must stay below 1) | Voices in `JARVIS_MODELS_DIR` (default: the repository's `models/`) |
+| `cargo run --release --example stt_bench` | Speech-to-text bake-off: word error rate and delay after release on 30 work-style prompts spoken by the installed Piper voices; `STT_BENCH_LONG=1` adds long recordings decoded whole and split at pauses. Usage in the file header. | `JARVIS_MODELS_DIR` and `STT_BENCH` |
 
 `opencode_round_trip` fails when the model provider rejects opencode's credentials. Set
 `JARVIS_ALLOW_PROVIDER_ERROR=1` to check everything except the model's answer.
@@ -43,6 +44,7 @@ Silicon) for every push and pull request, plus the Web, Server and Knowledge tes
 | 2026-12-11 | Windows 11 x64 | same, after P2 | `cargo test --lib` 91 passed, live `opencode_round_trip` passed, `npm run check` 0 errors. The brain drawer works in the real panel: agent, model and thinking level switch, and the choice survives a restart. |
 | 2026-12-12 | Windows 11 x64 | same, Docker Desktop 29.10 (VMM) | `cargo test --lib` 94 passed; knowledge `cargo test`, clippy, `retrieval` and `memory` real-database tests passed. Postgres on a Windows bind mount survives container removal. Desktop starts memory, registers `jarvis_memory` in OpenCode, writes a daily backup. Jarvis sessions: remember, recall by a reworded question, forget, all without permission prompts. |
 | 2026-12-12 | Windows 11 x64 | same, after P4 | `cargo test --lib` 102 passed. `voice_latency`: Piper lessac-medium first audio 62–70 ms, real-time factor 0.03; ryan-high 287 ms, 0.15; Kokoro int8 2.8 s, 1.18 (too slow on this CPU). Physical check: speech starts while the answer streams, and Right Ctrl silences it at once. |
+| 2026-12-12 | Windows 11 x64 | same, after P5 | `cargo test --lib` 112 passed; live `speech_round_trip` (Parakeet) and `whisper_handles_silence` passed. `stt_bench`, 60 clips (lessac and ryan), word error rate and delay after release: Whisper base.en 4.5%, 870 ms; Whisper small.en 1.9%, 3205 ms; Parakeet TDT 0.6B v2 int8 2.3–3.0%, 150–200 ms; Parakeet 110M 3.8–5.5%, 52–74 ms; Moonshine base 6.0%, 98 ms; streaming Kroko 9.6%, 19 ms; streaming Zipformer and NeMo FastConformer over 20%. Long 20 s recordings with Parakeet 0.6B: decoded whole 1.6 s after release, split at pauses while held 0.27 s (0.41 s with loud room noise), error rate no worse. Physical check: live text shows while the key is held and the answer starts sooner. |
 
 ## Manual checklist
 
@@ -70,6 +72,10 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
 ### Push-to-talk
 
 - [ ] Hold the key, speak, release: the transcript appears and is sent.
+- [ ] With Parakeet (the default), the words appear on the pet and in the panel while the key is held.
+- [ ] A long request (20 s or more, with pauses) is sent well under a second after release; the log line "transcribed … (… of it while held)" shows most of it was decoded while held.
+- [ ] A repository name from the projects folder is spelled the way the folder is named.
+- [ ] Switching to Whisper in Settings → Voice input still works (no live text there).
 - [ ] A tap shorter than 0.3 s is ignored.
 - [ ] Pressing another key while holding cancels the recording.
 - [ ] Holding the key down for a long time produces one recording (key repeat is ignored).

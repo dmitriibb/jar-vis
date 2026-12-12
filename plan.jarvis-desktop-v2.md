@@ -1,6 +1,31 @@
 # Jarvis Desktop v2: a local work assistant on Windows and macOS
 
-Date: 2026-12-12. Status: P0–P4 done on Windows (P3 with a few manual checks open); macOS CI waits for the first push.
+Date: 2026-12-12. Status: P0–P5 done on Windows (P3 with a few manual checks open); macOS CI waits for the first push.
+
+- **P5 on Windows (speech input):**
+  - Bake-off with `src-tauri/examples/stt_bench.rs` (30 work-style prompts spoken by two Piper voices, 60 clips):
+    | Engine | Word error rate | Delay after release |
+    |---|---|---|
+    | Whisper base.en (old default) | 4.5% | 870 ms |
+    | Whisper small.en | 1.9% | 3205 ms |
+    | Parakeet TDT 0.6B v2 int8 | 2.3–3.0% | 150–200 ms |
+    | Parakeet TDT 110M int8 | 3.8–5.5% | 52–74 ms |
+    | Moonshine base int8 | 6.0% | 98 ms |
+    | Streaming Zipformer (Kroko 2025) | 9.6% | 19 ms |
+    | Streaming Zipformer 2023, NeMo FastConformer 480 ms | over 20% | under 50 ms |
+  - The true streaming models are fast but far less accurate, and they cut the ends of utterances. Parakeet TDT 0.6B
+    is the new default. It is offline, so "streaming" is done around it instead of a `StreamingSttEngine` trait:
+    - Live text: every 0.6 s while the key is held, the audio so far is re-decoded and shown on the pet and the panel.
+    - Settling at pauses (`stt::segment`): once a quiet stretch of 0.35 s appears after at least 2 s of speech, the
+      audio up to it is decoded for good. After release only the rest is decoded. Long 20 s recordings: 1.6 s after
+      release when decoded whole, 0.27 s when split at pauses, with no more errors.
+    - Hotwords need beam search, which the NeMo models do not support in sherpa-onnx 1.12.9. Instead
+      `stt::vocab` respells the user's vocabulary and the projects folder's repository names after decoding.
+  - Folder models: an STT catalog entry may name an `archive_root`; it installs as `models/stt/<id>/`, and a folder
+    model runs on sherpa-onnx (Parakeet or Moonshine) while a file model runs on Whisper, which stays available.
+  - The bundled sherpa-onnx (1.12.9, through sherpa-rs 0.6.8) cannot run the 2026 Nemotron streaming or
+    Parakeet-unified models. Recheck when sherpa-rs moves to a newer sherpa-onnx.
+- **P5 open:** repeat `stt_bench` on the M3 in P7.
 
 - **P4 on Windows (streaming speech):**
   - `reply::IntroStream` hands out the spoken intro sentence by sentence from the text deltas, with the rules of
@@ -345,6 +370,8 @@ Goal: the live transcript appears while the key is held, and the final text is r
    - Keep the existing word-list idea: hotwords from repository names in the projects folder, plus user-added terms in Settings.
    - Use hotwords where the engine supports them (transducers do). Otherwise, post-correct against the word list.
 5. Add the winning models to `models.catalog.json` with checksums. Update the wizard and the default model.
+
+Outcome (P5): Parakeet with live re-decoding and settling at pauses, see the status at the top.
 
 **Done when** the delay from key release to prompt sent is at most 300 ms for a 5-second utterance (on Windows first, then confirmed on the M3), and the error rate on the prompt set is no worse than Whisper small.en.
 

@@ -71,7 +71,7 @@ let config: Config = {
   wizard_done: true,
   hotkey: { key: "ControlRight", cancel_on_chord: true, suppress: false },
   audio: { input_device: "", tts_enabled: true },
-  stt: { model: "base.en-q5_1", preload: true, unload_after_idle_minutes: 0, min_seconds: 0.35, max_seconds: 120, vocabulary: "opencode, Tauri, Rust" },
+  stt: { model: "parakeet-tdt-0.6b-v2-int8", preload: true, unload_after_idle_minutes: 0, min_seconds: 0.35, max_seconds: 120, vocabulary: "opencode, Tauri, Rust" },
   tts: { voice: "piper-en_US-lessac-medium", speed: 1, max_spoken_chars: 400, unload_after_idle_minutes: 30 },
   opencode: { url: "", autostart: true, stop_on_exit: false, binary: "", username: "opencode", password: "", workspace_dir: "C:/workspace", model: "", agent: "", variant: "" },
   persona: { active: "jarvis", pet: "default" },
@@ -84,10 +84,17 @@ let config: Config = {
   log: { level: "info" },
 };
 
-const model = (id: string, kind: "stt" | "tts", display: string, sizeMb: number, installed: boolean): ModelStatus => ({
+const model = (
+  id: string,
+  kind: "stt" | "tts",
+  display: string,
+  sizeMb: number,
+  installed: boolean,
+  engine = kind === "stt" ? "whisper" : "piper",
+): ModelStatus => ({
   id,
   kind,
-  engine: kind === "stt" ? "whisper" : "piper",
+  engine,
   display,
   sizeMb,
   ramMbEst: sizeMb * 2,
@@ -97,9 +104,10 @@ const model = (id: string, kind: "stt" | "tts", display: string, sizeMb: number,
 });
 
 const models = [
-  model("tiny.en-q5_1", "stt", "Whisper tiny.en (fastest, weakest)", 32, false),
-  model("base.en-q5_1", "stt", "Whisper base.en (default)", 60, true),
-  model("small.en-q5_1", "stt", "Whisper small.en (recommended upgrade)", 190, false),
+  model("parakeet-tdt-0.6b-v2-int8", "stt", "Parakeet TDT 0.6B (default: accurate, about 0.15 s per answer)", 482, true, "parakeet"),
+  model("parakeet-tdt-110m-int8", "stt", "Parakeet TDT 110M (light and very fast)", 108, false, "parakeet"),
+  model("base.en-q5_1", "stt", "Whisper base.en", 60, true),
+  model("small.en-q5_1", "stt", "Whisper small.en", 190, false),
   model("piper-en_US-lessac-medium", "tts", "Lessac (US, default)", 67, true),
   model("piper-en_GB-alan-medium", "tts", "Alan (British)", 67, false),
 ];

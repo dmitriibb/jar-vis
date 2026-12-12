@@ -34,12 +34,14 @@ pub async fn install(
         return Err(e);
     }
 
-    let outcome = match entry.kind {
-        ModelKind::Stt => {
+    // An archive (voices, sherpa-onnx speech models) is unpacked into a folder;
+    // a Whisper model is a single file.
+    let outcome = match (&entry.archive_root, entry.kind) {
+        (None, ModelKind::Stt) => {
             remove_path(target).ok();
             std::fs::rename(&part, target).context("install model file")
         }
-        ModelKind::Tts => {
+        _ => {
             let part = part.clone();
             let target = target.to_path_buf();
             let root = entry.archive_root.clone().unwrap_or_default();
