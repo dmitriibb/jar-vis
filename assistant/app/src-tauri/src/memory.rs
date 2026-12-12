@@ -470,14 +470,22 @@ pub async fn supervise(app: std::sync::Arc<crate::app::App>) {
     use crate::app::ToastLevel;
     tokio::time::sleep(Duration::from_secs(3)).await;
     let mut was_running = false;
-    let mut was_enabled = app.config.read().memory.enabled;
+    // Starts true so memory that is off but still running (turned off while the
+    // app was closed) is stopped once at startup.
+    let mut was_enabled = true;
     loop {
         let cfg = app.config.read().clone();
         if was_enabled && !cfg.memory.enabled {
             let stopping = cfg.clone();
-            match tokio::task::spawn_blocking(move || stop(&stopping)).await {
+            let stopped = tokio::task::spawn_blocking(move || {
+                let running = read_secrets(&stopping).as_ref().and_then(health).is_some();
+                if running { stop(&stopping).map(|_| true) } else { Ok(false) }
+            })
+            .await;
+            match stopped {
+                Ok(Ok(true)) => tracing::info!("memory is off; containers stopped"),
                 Ok(Err(e)) => tracing::warn!("could not stop memory: {e:#}"),
-                _ => tracing::info!("memory turned off; containers stopped"),
+                _ => {}
             }
             was_running = false;
         }

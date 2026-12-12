@@ -262,6 +262,7 @@ fn setup(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
             let detail = format!("{} (agents: {}; skills: {})", shown(&target), sync.agents.join(", "), sync.skills.join(", "));
             if sync.changed {
                 report.fixed("agents and skills", detail);
+                runtime.block_on(reload_projects(&cfg, report));
             } else {
                 report.ok("agents and skills", detail);
             }
@@ -279,6 +280,27 @@ fn setup(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
     }
 }
 
+/// OpenCode caches agents, skills and MCP servers per folder. After a change,
+/// reload the projects folder so new voice sessions see it, unless a session is
+/// busy there. Other folders pick the change up when OpenCode next loads them.
+async fn reload_projects(cfg: &Config, report: &mut Report) {
+    let dir = cfg.workspace_dir();
+    let backend = OpenCodeBackend::new(cfg.opencode.clone());
+    if backend.connect().await.is_err() {
+        return; // Not running: it reads the new files when it starts.
+    }
+    match backend.busy_dirs().await {
+        Ok(busy) if busy.iter().any(|d| same_dir(d, &dir)) => {
+            report.info("OpenCode", format!("a session is busy in {}; it sees the change once OpenCode reloads that folder", shown(&dir)))
+        }
+        Ok(_) => match backend.reload(&dir).await {
+            Ok(()) => report.fixed("OpenCode", format!("reloaded {}", shown(&dir))),
+            Err(e) => report.info("OpenCode", format!("could not reload {}: {e:#}", shown(&dir))),
+        },
+        Err(e) => report.info("OpenCode", format!("could not list busy sessions: {e:#}")),
+    }
+}
+
 fn on_off(on: bool) -> &'static str {
     if on {
         "on"
@@ -289,6 +311,14 @@ fn on_off(on: bool) -> &'static str {
 
 fn setup_memory(cfg: &Config, report: &mut Report) {
     if !cfg.memory.enabled {
+        // Turned off (for example with --no-memory): containers from an earlier run stop; the data stays.
+        let was_running = memory::read_secrets(cfg).as_ref().and_then(memory::health).is_some();
+        if was_running {
+            return match memory::stop(cfg) {
+                Ok(()) => report.fixed("memory", "off; stopped its containers (the data stays in the db folder)"),
+                Err(e) => report.action("memory", format!("off, but its containers still run: {e:#}")),
+            };
+        }
         return report.info("memory", "off (turn it on in Settings → General, then re-run)");
     }
     let progress = |s: Status| {
@@ -312,7 +342,9 @@ fn memory_line(report: &mut Report, status: &Status) {
         Status::NoImage => {
             report.action("memory", "the jarvis-knowledge:local image is missing; run this from a Jar-vis checkout")
         }
-        Status::Starting { detail } => report.action("memory", format!("not answering yet ({detail}); re-run in a minute")),
+        Status::Starting { detail } => {
+            report.action("memory", format!("{detail}; start Jar-vis or run: jarvis-setup setup"))
+        }
         Status::Error { detail } => report.action("memory", detail),
     }
 }
@@ -367,7 +399,7 @@ fn check(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
     } else {
         report.action("agent file", format!("{} is not in {}; run: jarvis-setup setup", cfg.persona.active, shown(&target.join("agents"))));
     }
-    runtime.block_on(check_opencode(&cfg, report));
+    runtime.block_on(check_opencode(&cfg, status.is_running(), report));
 
     if args.speech {
         println!("\n[speech] Say a sentence with the voice, then transcribe it");
@@ -375,7 +407,7 @@ fn check(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
     }
 }
 
-async fn check_opencode(cfg: &Config, report: &mut Report) {
+async fn check_opencode(cfg: &Config, memory_running: bool, report: &mut Report) {
     let backend = OpenCodeBackend::new(cfg.opencode.clone());
     match backend.connect().await {
         Ok(info) => {
@@ -394,6 +426,10 @@ async fn check_opencode(cfg: &Config, report: &mut Report) {
             if cfg.memory.enabled {
                 match backend.list_mcp(&dir).await {
                     Ok(servers) => match servers.iter().find(|(name, _)| name == "jarvis_memory") {
+                        // OpenCode keeps saying "connected" for a while after the service stops.
+                        Some((_, state)) if state == "connected" && !memory_running => {
+                            report.info("memory tools", "jarvis_memory registered; it works again once memory runs")
+                        }
                         Some((_, state)) if state == "connected" => report.ok("memory tools", "jarvis_memory connected"),
                         Some((_, state)) => report.action("memory tools", format!("jarvis_memory is {state}; check memory above")),
                         None => report.action("memory tools", "jarvis_memory is not registered; run: jarvis-setup setup"),

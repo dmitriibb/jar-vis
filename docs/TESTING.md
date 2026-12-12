@@ -58,12 +58,15 @@ audio devices.
 
 ### Install
 
-- [ ] A fresh clone in a new folder: the install script ends with "Jar-vis is installed" and the smoke test passes.
-- [ ] A second run of the script prints only OK lines and finishes in about a minute.
-- [ ] The doctor script changes nothing and exits 0.
+- [x] A fresh clone in a new folder: the install script ends with "Jar-vis is installed" and the smoke test passes.
+- [x] A second run of the script prints only OK lines and finishes in about a minute.
+- [x] The doctor script changes nothing and exits 0.
 - [ ] After `git pull` with a change under `services/knowledge`, a re-run rebuilds the memory image and memory stays up.
 - [ ] `jarvis-setup move-data <folder>` moves the data folder; notes, memories and models still work after a restart.
-- [ ] In OpenCode, in this repository, "install jarvis desktop" loads the `install-jarvis-desktop` skill and runs the script.
+- [x] In OpenCode, in this repository, "install jarvis desktop" loads the `install-jarvis-desktop` skill and runs the script.
+- [x] When Jar-vis is running, the script closes it before installing.
+- [x] `setup --no-memory` stops running memory containers; a later `setup` with memory on starts them, registers
+      `jarvis_memory` again and reloads the projects folder in OpenCode, so `check` passes.
 
 ### Startup
 
@@ -160,6 +163,8 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
 - [x] A backup appears in `db/backups/`.
 - [ ] Turning memory off in Settings stops the containers and removes `opencode.json`; turning it on restores both.
 - [ ] Move to… with memory running stops the database, copies it, and memory comes back from the new folder.
+- [x] With the memory containers stopped, `check` reports memory as down (not the stale "connected" from OpenCode),
+      and the jarvis agent says memory is unavailable and looks in local files instead.
 - [ ] With Docker stopped, voice still works and Jarvis falls back to notes.
 
 ### Attach mode

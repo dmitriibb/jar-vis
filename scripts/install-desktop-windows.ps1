@@ -316,11 +316,20 @@ function Stop-InstalledApp {
         if ($p.Path -and ($p.Path -ieq $InstalledExe)) {
             Write-Result INFO 'Jar-vis' 'closing the running app to update it'
             $p.CloseMainWindow() | Out-Null
-            if (-not $p.WaitForExit(5000)) { Stop-Process -Id $p.Id -Force }
+            if (-not $p.WaitForExit(5000)) {
+                Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+                $p.WaitForExit(5000) | Out-Null
+            }
         }
     }
-    $other = Get-Process jar-vis -ErrorAction SilentlyContinue
-    if ($other) {
+    # A process that was just stopped can stay listed for a moment without a path.
+    $other = $null
+    for ($i = 0; $i -lt 10; $i++) {
+        $other = @(Get-Process jar-vis -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited })
+        if ($other.Count -eq 0) { break }
+        Start-Sleep -Seconds 1
+    }
+    if ($other.Count -gt 0) {
         Write-Result 'ACTION NEEDED' 'Jar-vis' "another copy is running ($($other[0].Path)); quit it and re-run"
         return $false
     }

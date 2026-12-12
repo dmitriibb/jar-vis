@@ -1,6 +1,6 @@
 # Jarvis Desktop v2: a local work assistant on Windows and macOS
 
-Date: 2026-12-12. Status: P0–P6 done on Windows (P3 with a few manual checks open); macOS CI waits for the first push; the macOS
+Date: 2026-12-12. Status: P0–P6 done on Windows (P3 with a few manual checks open); macOS CI waits for the push of `main`; the macOS
 install script waits for P7.
 
 - **P6 on Windows (automatic installation):**
@@ -20,9 +20,15 @@ install script waits for P7.
   - Checked on Windows: a fresh clone in a new folder installs, sets up and passes the smoke test in about 25
     minutes (`-NoLaunch`); a re-run prints only OK lines in about 40 s; the doctor changes nothing. The C++ build
     fails past Windows' 260-character path limit, so the script asks for a checkout path of at most 70 characters.
-- **P6 open:** the "install jarvis desktop" request in an OpenCode session, the first macOS run (P7), and the P3
-  manual checks (memory switch, moving the data folder while memory runs, Docker stopped), which need Docker
-  Desktop's file-sharing prompt answered by a person.
+- **P6 checked in OpenCode:** "install jarvis desktop" in an OpenCode session (OpenCode 2.5.1, the build agent) loads
+  the repository skill, reads `INSTALL.md`, runs the script with `-NoLaunch` when asked not to start the app, and
+  reports the result. Found and fixed on the way: OpenCode stops a background command at its time limit (the skill
+  now asks for 60 minutes); the script could report a just-closed Jar-vis as "another copy is running"; `setup
+  --no-memory` left running containers up; `setup` did not reload OpenCode after changing the memory registration;
+  `check` trusted OpenCode's stale "connected" while memory was down; and the agent fell back to notes only when
+  the memory tools were missing, not when they failed.
+- **P6 open:** the first macOS run (P7), and the P3 manual checks that need a person: the memory switch in Settings,
+  moving the data folder while memory runs (Docker Desktop's file-sharing prompt), and voice with Docker stopped.
 
 - **P5 on Windows (speech input):**
   - Bake-off with `src-tauri/examples/stt_bench.rs` (30 work-style prompts spoken by two Piper voices, 60 clips):

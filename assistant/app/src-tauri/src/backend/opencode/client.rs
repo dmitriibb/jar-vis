@@ -225,6 +225,12 @@ impl Client<'_> {
         Ok(res.data.get(id).is_some())
     }
 
+    /// IDs of the sessions that are running a turn now.
+    pub async fn active_session_ids(&self) -> Result<Vec<String>> {
+        let res: Data<Value> = Self::send(self.request(Method::GET, "/api/session/active")).await?.json().await?;
+        Ok(res.data.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default())
+    }
+
     /// The text of the newest assistant message of the latest turn.
     pub async fn last_assistant_text(&self, id: &str) -> Result<String> {
         let req = self

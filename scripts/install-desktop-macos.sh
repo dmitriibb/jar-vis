@@ -202,6 +202,12 @@ stop_installed_app() {
     sleep 2
     pkill -f "$INSTALLED/Contents/MacOS/" >/dev/null 2>&1 || true
   fi
+  # A process that was just stopped can stay listed for a moment.
+  local i=0
+  while pgrep -x jar-vis >/dev/null 2>&1 && [ "$i" -lt 10 ]; do
+    sleep 1
+    i=$((i + 1))
+  done
   if pgrep -x jar-vis >/dev/null 2>&1; then
     result "ACTION NEEDED" "Jar-vis" "another copy is running; quit it and re-run"
     return 1

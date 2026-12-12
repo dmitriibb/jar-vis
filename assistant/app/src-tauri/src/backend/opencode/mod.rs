@@ -4,7 +4,7 @@ pub mod client;
 pub mod events;
 pub mod server;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -106,6 +106,20 @@ impl OpenCodeBackend {
     pub async fn list_mcp(&self, dir: &Path) -> Result<Vec<(String, String)>> {
         let conn = self.conn()?;
         Client { http: &self.http, conn: &conn }.list_mcp(dir).await
+    }
+
+    /// Folders of the sessions that are running a turn now. Used by
+    /// `jarvis-setup setup` so it does not reload a folder under a busy session.
+    pub async fn busy_dirs(&self) -> Result<Vec<PathBuf>> {
+        let conn = self.conn()?;
+        let client = Client { http: &self.http, conn: &conn };
+        let mut dirs = Vec::new();
+        for id in client.active_session_ids().await? {
+            if let Some(session) = client.get_session(&id).await? {
+                dirs.push(session.directory);
+            }
+        }
+        Ok(dirs)
     }
 
     fn conn(&self) -> Result<Conn> {

@@ -39,7 +39,7 @@ Options (Windows / macOS):
 |---|---|---|
 | `-DataDir <folder>` / `--data-dir <folder>` | The Jar-vis data folder: notes, memory database, models, personality overrides. An existing data folder is reused as it is. Must be outside this repository. | The folder already configured, else `<projects>/jar-vis-data` |
 | `-ProjectsDir <folder>` / `--projects-dir <folder>` | Where new voice sessions start, usually where your repositories are cloned. | The folder already configured, else `~/projects` (or `C:\projects`) |
-| `-NoMemory` / `--no-memory` | Leave memory (Docker) off. | Memory on |
+| `-NoMemory` / `--no-memory` | Leave memory (Docker) off, or turn it off: running memory containers are stopped, and the data stays in `db/`. To turn it on again, use Settings → General, or set `enabled = true` under `[memory]` in `config.toml` and re-run. | Memory on |
 | `-NoLaunch` / `--no-launch` | Do not start Jar-vis at the end. | Start it |
 | `-CheckOnly` / `--check-only` | Change nothing; report only. The doctor scripts run this. | |
 

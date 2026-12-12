@@ -13,7 +13,7 @@ Follow `INSTALL.md` at the repository root exactly. It is the source of truth; t
    - macOS: `scripts/install-desktop-macos.sh`
    Pass the data folder and projects folder options only when the user named folders.
    To only check an installation, run the doctor script instead.
-3. The first run builds the app and the memory image: 20 to 40 minutes. Run it in the background when your shell has a time limit, and wait for it to finish. Re-runs skip finished steps.
+3. The first run builds the app and the memory image: 20 to 40 minutes. Give the command a time limit of at least 60 minutes (3600000 ms); a background command is still stopped when its limit runs out. Wait for it to finish. Re-runs skip finished steps.
 4. Report each step's result lines. For every `ACTION NEEDED` line, do what `INSTALL.md` says for it. When it needs the user (an installer that needs admin rights, a sign-in, a permission dialog, Docker Desktop's file-sharing prompt), tell them exactly what to click or run, wait for them, then re-run the script.
 5. Never edit the data folder's `db/` files or OpenCode's `opencode.json` by hand, and never print `db/.env` or `opencode.json`: they hold secrets.
 6. Finish with the smoke test result (step 5) and the manual steps that are left.
