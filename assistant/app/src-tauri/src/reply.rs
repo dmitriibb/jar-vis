@@ -116,9 +116,240 @@ pub fn sentence_spans(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
+/// The sentences of the spoken intro, handed out as the reply streams in, so
+/// speech can start before the turn ends. It follows `split`: the intro ends at
+/// the first separator line outside code. Until a separator shows up, only the
+/// first two sentences of the first paragraph are certain to be spoken; later
+/// ones are held, and released only if a separator follows. Speech stops at a
+/// code fence, at `MAX_SUMMARY_WORDS` words and at `max_chars` characters.
+#[derive(Debug, Default)]
+pub struct IntroStream {
+    buf: String,
+    /// Byte offset in `buf` up to which sentences have been taken.
+    taken: usize,
+    held: Vec<String>,
+    /// Sentences counted towards the two spoken without a separator.
+    early: usize,
+    words: usize,
+    chars: usize,
+    max_chars: usize,
+    done: bool,
+    spoke: bool,
+}
+
+/// Where the speakable intro ends in the text received so far.
+enum IntroEnd {
+    /// No separator yet; the intro may continue.
+    Open(usize),
+    /// A separator line starts here: the intro is complete.
+    Separator(usize),
+    /// A code fence starts here: nothing after it is spoken.
+    Fence(usize),
+}
+
+impl IntroStream {
+    pub fn new(max_chars: usize) -> Self {
+        Self { max_chars, ..Default::default() }
+    }
+
+    /// Whether any sentence has been handed out.
+    pub fn spoke(&self) -> bool {
+        self.spoke
+    }
+
+    /// Hand out nothing more (the user interrupted, or the turn ended).
+    pub fn stop(&mut self) {
+        self.done = true;
+        self.held.clear();
+    }
+
+    fn intro_end(&self) -> IntroEnd {
+        let mut offset = 0;
+        for line in self.buf.split_inclusive('\n') {
+            let trimmed = line.trim();
+            let complete = line.ends_with('\n');
+            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                return IntroEnd::Fence(offset);
+            }
+            let has_intro = !self.buf[..offset].trim().is_empty();
+            if has_intro && complete && (trimmed == SEPARATOR || trimmed == "---") {
+                return IntroEnd::Separator(offset);
+            }
+            // A last line of only dashes may still become the separator.
+            if !complete && !trimmed.is_empty() && trimmed.chars().all(|c| c == '-') {
+                return IntroEnd::Open(offset);
+            }
+            offset += line.len();
+        }
+        IntroEnd::Open(self.buf.len())
+    }
+
+    /// Feed the next piece of the reply. Returns the sentences to speak now.
+    pub fn push(&mut self, delta: &str) -> Vec<String> {
+        if self.done {
+            return Vec::new();
+        }
+        self.buf.push_str(delta);
+        let end = self.intro_end();
+        let (intro_end, last) = match end {
+            IntroEnd::Open(at) => (at, false),
+            IntroEnd::Separator(at) | IntroEnd::Fence(at) => (at, true),
+        };
+        // Complete sentences after what was taken: end punctuation followed by whitespace.
+        let mut found: Vec<(usize, String)> = Vec::new();
+        let region = &self.buf[self.taken..intro_end.max(self.taken)];
+        let mut start = 0;
+        let mut chars = region.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            if matches!(c, '.' | '!' | '?') && chars.peek().is_some_and(|(_, n)| n.is_whitespace()) {
+                let stop = i + c.len_utf8();
+                found.push((self.taken + start, region[start..stop].trim().to_string()));
+                start = stop;
+            }
+        }
+        if last {
+            found.push((self.taken + start, region[start..].trim().to_string()));
+            start = region.len();
+        }
+        self.taken += start;
+        found.retain(|(_, s)| s.chars().any(char::is_alphanumeric));
+
+        let lead = self.buf.len() - self.buf.trim_start().len();
+        let first_block_end = self.buf[lead..].find("\n\n").map(|p| p + lead);
+        let mut ready = Vec::new();
+        match end {
+            IntroEnd::Separator(_) => {
+                ready.append(&mut self.held);
+                ready.extend(found.into_iter().map(|(_, s)| s));
+                self.done = true;
+            }
+            IntroEnd::Fence(_) | IntroEnd::Open(_) => {
+                for (at, sentence) in found {
+                    let in_first_block = first_block_end.is_none_or(|e| at < e);
+                    if self.early < 2 && in_first_block && self.held.is_empty() {
+                        self.early += 1;
+                        ready.push(sentence);
+                    } else {
+                        self.held.push(sentence);
+                    }
+                }
+                if matches!(end, IntroEnd::Fence(_)) {
+                    self.stop();
+                }
+            }
+        }
+        self.limit(ready)
+    }
+
+    /// Apply the word and character caps to sentences about to be spoken.
+    fn limit(&mut self, sentences: Vec<String>) -> Vec<String> {
+        let mut out = Vec::new();
+        for sentence in sentences {
+            let words: Vec<&str> = sentence.split_whitespace().collect();
+            let length = sentence.chars().count();
+            if self.chars + length > self.max_chars {
+                // A first sentence longer than the cap is cut, like `split` does.
+                if self.chars == 0 {
+                    out.push(truncate_at_sentence(&sentence, self.max_chars));
+                }
+                self.stop();
+                break;
+            }
+            if self.words + words.len() > MAX_SUMMARY_WORDS {
+                let room = MAX_SUMMARY_WORDS - self.words;
+                if room > 0 {
+                    out.push(format!("{}…", words[..room].join(" ")));
+                }
+                self.stop();
+                break;
+            }
+            self.words += words.len();
+            self.chars += length;
+            out.push(sentence);
+        }
+        self.spoke |= !out.is_empty();
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Feed `text` in small pieces, the way deltas arrive.
+    fn stream(text: &str, piece: usize) -> Vec<String> {
+        let mut s = IntroStream::new(400);
+        let chars: Vec<char> = text.chars().collect();
+        let mut out = Vec::new();
+        for chunk in chars.chunks(piece) {
+            out.extend(s.push(&chunk.iter().collect::<String>()));
+        }
+        out
+    }
+
+    #[test]
+    fn streams_the_intro_until_the_separator() {
+        let text = format!("Three tests failed. The fix is small. I listed them below.\n{SEPARATOR}\n## Details\nMore. Even more.");
+        for piece in [1, 3, 7, 200] {
+            assert_eq!(
+                stream(&text, piece),
+                ["Three tests failed.", "The fix is small.", "I listed them below."],
+                "piece size {piece}"
+            );
+        }
+    }
+
+    #[test]
+    fn first_sentences_come_before_the_reply_is_complete() {
+        let mut s = IntroStream::new(400);
+        assert!(s.push("Team Atlas owns").is_empty());
+        assert!(s.push(" billing.").is_empty(), "a dot at the end may be a decimal point");
+        assert_eq!(s.push(" It moved"), ["Team Atlas owns billing."]);
+        assert!(s.spoke());
+    }
+
+    #[test]
+    fn without_a_separator_only_two_sentences_are_spoken() {
+        assert_eq!(stream("One. Two! Three? Four.", 2), ["One.", "Two!"]);
+    }
+
+    #[test]
+    fn held_sentences_are_released_by_a_late_separator() {
+        let text = format!("One. Two. Three.\n\nFour.\n{SEPARATOR}\nDetails.");
+        assert_eq!(stream(&text, 4), ["One.", "Two.", "Three.", "Four."]);
+    }
+
+    #[test]
+    fn intro_without_end_punctuation_is_flushed_at_the_separator() {
+        assert_eq!(stream("All done\n---\nDetails here.", 3), ["All done"]);
+    }
+
+    #[test]
+    fn code_and_word_cap_stop_speech() {
+        assert_eq!(stream("Here is the fix.\n```rust\nlet a = 1.\n```\nMore.", 5), ["Here is the fix."]);
+        let long = format!("{}.\n{SEPARATOR}\nx", "word ".repeat(60).trim());
+        let spoken = stream(&long, 9);
+        assert_eq!(spoken.len(), 1);
+        assert_eq!(spoken[0].split_whitespace().count(), 50);
+        assert!(spoken[0].ends_with('…'));
+    }
+
+    #[test]
+    fn decimals_and_partial_separators_wait() {
+        let mut s = IntroStream::new(400);
+        assert!(s.push("Version 3.5 is out").is_empty());
+        assert_eq!(s.push(". \n--"), ["Version 3.5 is out."]);
+        assert!(s.push("-").is_empty(), "\"---\" may still grow into the separator");
+        assert!(s.push("\nDetails. More.").is_empty(), "the details are never spoken");
+    }
+
+    #[test]
+    fn stop_silences_the_rest() {
+        let mut s = IntroStream::new(400);
+        assert_eq!(s.push("One. "), ["One."]);
+        s.stop();
+        assert!(s.push("Two. Three.\n---\n").is_empty());
+    }
 
     #[test]
     fn exact_separator_and_limits_apply_to_formatted_replies() {

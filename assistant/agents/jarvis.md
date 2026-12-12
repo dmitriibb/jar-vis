@@ -21,6 +21,15 @@ permission:
     "git show*": allow
     "git grep*": allow
     "git remote -v": allow
+    "git rev-parse*": allow
+    "git branch --show-current": allow
+    "git -C * status*": allow
+    "git -C * log*": allow
+    "git -C * show*": allow
+    "git -C * grep*": allow
+    "git -C * rev-parse*": allow
+    "git -C * remote -v": allow
+    "git -C * branch --show-current": allow
 jarvis:
   display_name: Jarvis
   voice: piper-en_US-lessac-medium

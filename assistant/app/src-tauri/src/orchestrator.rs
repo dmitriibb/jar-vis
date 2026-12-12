@@ -116,6 +116,12 @@ pub struct Orchestrator {
     permission: Option<PermissionRequest>,
     /// Generation of the utterance being spoken.
     speaking: Option<u64>,
+    /// The spoken intro of the running turn, sentence by sentence as it streams in.
+    intro: Option<reply::IntroStream>,
+    /// The utterance those sentences go to, open while the intro streams.
+    voice_stream: Option<crate::tts::SpeechStream>,
+    /// When the running turn was sent, for the speech timing log.
+    turn_sent: Option<std::time::Instant>,
     queue: VecDeque<Outgoing>,
     schedule: Schedule,
     /// Scheduled prompts running in sessions other than the current one: id -> title.
@@ -146,6 +152,9 @@ impl Orchestrator {
             tool_line: None,
             permission: None,
             speaking: None,
+            intro: None,
+            voice_stream: None,
+            turn_sent: None,
             queue: VecDeque::new(),
             schedule: Schedule::load(),
             background: HashMap::new(),
@@ -397,8 +406,7 @@ impl Orchestrator {
             return;
         }
         // Barge-in: stop talking the moment the user wants to speak.
-        self.app.tts.stop();
-        self.speaking = None;
+        self.silence();
         let cfg = self.cfg();
         let handle = self.app.handle.clone();
         let started = Recorder::start(&cfg.audio.input_device, cfg.stt.max_seconds, move |level| {
@@ -537,7 +545,16 @@ impl Orchestrator {
                 self.turn_active = true;
                 self.own_turn = true;
                 self.own_scheduled = item.scheduled;
+                self.intro = None;
+                self.voice_stream = None;
+                self.turn_sent = Some(std::time::Instant::now());
                 self.tool_line = None;
+                // Load the voice while the model thinks, not when the first sentence arrives.
+                if self.cfg().audio.tts_enabled {
+                    if let Some((voice, _)) = self.voice() {
+                        self.app.tts.preload(voice);
+                    }
+                }
                 self.history.push(Exchange {
                     transcript: item.text,
                     pending: true,
@@ -920,13 +937,27 @@ impl Orchestrator {
                 });
             }
             BackendEvent::TextDelta { session, text } if self.is_current(&session) => {
+                if self.own_turn {
+                    self.stream_intro(&text);
+                }
                 if self.app.config.read().ui.stream_text {
                     let _ = self.app.handle.emit("progress", text);
                 }
                 return;
             }
             BackendEvent::PermissionAsked(request) if self.is_current(&request.session) => {
-                self.speak(&format!("I need your permission. {}", request.title));
+                let announcement = format!("I need your permission. {}", request.title);
+                match self.voice_stream.take() {
+                    // Finish the sentence being spoken, then ask.
+                    Some(stream) => {
+                        let spoken = sanitize::for_speech(&announcement, self.cfg().tts.max_spoken_chars);
+                        stream.say(&spoken);
+                        if let Some(intro) = &mut self.intro {
+                            intro.stop();
+                        }
+                    }
+                    None => self.speak(&announcement),
+                }
                 self.permission = Some(request);
                 windows::show_panel(&self.app);
             }
@@ -939,6 +970,8 @@ impl Orchestrator {
                 self.finish_turn(interrupted).await;
             }
             BackendEvent::SessionError { session, message } if self.is_current(&session) => {
+                self.intro = None;
+                self.voice_stream = None;
                 self.turn_active = false;
                 self.tool_line = None;
                 self.permission = None;
@@ -1015,6 +1048,12 @@ impl Orchestrator {
             // A turn driven from another client: show it, but do not speak it.
             self.reload_history().await;
         }
+        if let Some(sent) = self.turn_sent.take().filter(|_| own) {
+            tracing::info!("turn finished {:.1} s after sending", sent.elapsed().as_secs_f32());
+        }
+        // Whatever was said plays to its end; nothing more is added.
+        self.intro = None;
+        self.voice_stream = None;
         self.flush_queue().await;
     }
 
@@ -1047,7 +1086,13 @@ impl Orchestrator {
         if cfg.ui.panel_auto_show {
             windows::show_panel(&self.app);
         }
-        self.speak(&answer.summary);
+        // The intro was spoken while it streamed in; otherwise speak it now.
+        let streamed = self.intro.as_ref().is_some_and(|i| i.spoke());
+        self.intro = None;
+        self.voice_stream = None;
+        if !streamed {
+            self.speak(&answer.summary);
+        }
     }
 
     async fn flush_queue(&mut self) {
@@ -1060,8 +1105,7 @@ impl Orchestrator {
     }
 
     async fn abort(&mut self) {
-        self.app.tts.stop();
-        self.speaking = None;
+        self.silence();
         self.queue.clear();
         if !self.turn_active {
             return;
@@ -1079,8 +1123,7 @@ impl Orchestrator {
             return;
         }
         let Some(session) = self.current() else { return };
-        self.app.tts.stop();
-        self.speaking = None;
+        self.silence();
         match self.backend().reply_permission(&session, &request.id, reply).await {
             Ok(()) => self.permission = None,
             Err(e) if is_not_found(&e) => self.permission = None,
@@ -1089,6 +1132,63 @@ impl Orchestrator {
     }
 
     // ---- speech -------------------------------------------------------------
+
+    /// Stop speaking now, and speak nothing more of the running turn's intro.
+    fn silence(&mut self) {
+        self.app.tts.stop();
+        self.speaking = None;
+        self.voice_stream = None;
+        if let Some(intro) = &mut self.intro {
+            intro.stop();
+        }
+    }
+
+    /// Speak the intro's sentences as they complete, while the turn runs.
+    fn stream_intro(&mut self, delta: &str) {
+        let max_chars = self.cfg().tts.max_spoken_chars;
+        if !self.cfg().audio.tts_enabled {
+            return;
+        }
+        let sentences = self.intro.get_or_insert_with(|| reply::IntroStream::new(max_chars)).push(delta);
+        for sentence in sentences {
+            let spoken = sanitize::for_speech(&sentence, max_chars);
+            if spoken.is_empty() {
+                continue;
+            }
+            if self.voice_stream.is_none() {
+                let Some((voice, speed)) = self.voice() else { return };
+                let stream = self.app.tts.begin(voice, speed);
+                if let Some(sent) = self.turn_sent {
+                    tracing::info!("speaking the intro {:.1} s after sending, while the answer streams", sent.elapsed().as_secs_f32());
+                }
+                self.speaking = Some(stream.generation);
+                self.voice_stream = Some(stream);
+            }
+            if let Some(stream) = &self.voice_stream {
+                stream.say(&spoken);
+            }
+        }
+    }
+
+    /// The active personality's voice when installed, else the configured one, and the speed.
+    fn voice(&self) -> Option<(crate::tts::VoiceSpec, f32)> {
+        let cfg = self.cfg();
+        let personality = personas::find(&cfg, &cfg.persona.active);
+        let preferred = personality.as_ref().and_then(|p| p.voice.clone());
+        let voice = preferred
+            .and_then(|id| self.app.models.voice(&id).ok())
+            .map(Ok)
+            .unwrap_or_else(|| self.app.models.voice(&cfg.tts.voice));
+        let voice = match voice {
+            Ok(voice) => voice,
+            Err(e) => {
+                tracing::warn!("not speaking: {e:#}");
+                return None;
+            }
+        };
+        let speed = cfg.tts.speed * personality.and_then(|p| p.speed).unwrap_or(1.0);
+        Some((voice, speed.clamp(0.5, 2.0)))
+    }
 
     fn speak(&mut self, text: &str) {
         let cfg = self.cfg();
@@ -1099,22 +1199,13 @@ impl Orchestrator {
         if spoken.is_empty() {
             return;
         }
-        let personality = personas::find(&cfg, &cfg.persona.active);
-        let preferred = personality.as_ref().and_then(|p| p.voice.clone());
-        // A personality's voice is used when installed, else the configured one.
-        let voice = preferred
-            .and_then(|id| self.app.models.voice(&id).ok())
-            .map(Ok)
-            .unwrap_or_else(|| self.app.models.voice(&cfg.tts.voice));
-        let voice = match voice {
-            Ok(voice) => voice,
-            Err(e) => {
-                tracing::warn!("not speaking: {e:#}");
-                return;
-            }
-        };
-        let speed = cfg.tts.speed * personality.and_then(|p| p.speed).unwrap_or(1.0);
-        self.speaking = Some(self.app.tts.speak(&spoken, voice, speed.clamp(0.5, 2.0)));
+        // This replaces a streaming intro, so stop adding to it.
+        self.voice_stream = None;
+        if let Some(intro) = &mut self.intro {
+            intro.stop();
+        }
+        let Some((voice, speed)) = self.voice() else { return };
+        self.speaking = Some(self.app.tts.speak(&spoken, voice, speed));
     }
 
     fn replay_last(&mut self) {
@@ -1140,8 +1231,8 @@ impl Orchestrator {
         }
         if muted {
             // Muting frees the voice model as well as silencing it.
+            self.silence();
             self.app.tts.unload();
-            self.speaking = None;
         }
         windows::rebuild_tray_menu(&self.app);
     }
@@ -1239,8 +1330,8 @@ impl Orchestrator {
         self.app.backend.reconfigure(cfg.opencode.clone());
 
         if !cfg.audio.tts_enabled && old.audio.tts_enabled {
+            self.silence();
             self.app.tts.unload();
-            self.speaking = None;
         }
         if cfg.stt.model != old.stt.model || cfg.models.dir != old.models.dir {
             self.app.stt.unload();

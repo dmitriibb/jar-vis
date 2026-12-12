@@ -63,8 +63,25 @@ fn new_engine() -> Box<dyn TtsEngine> {
 }
 
 enum Cmd {
-    Speak { text: String, voice: VoiceSpec, speed: f32, generation: u64 },
+    /// One utterance: sentences arrive on `sentences` until its sender is dropped.
+    Speak { voice: VoiceSpec, speed: f32, generation: u64, sentences: mpsc::Receiver<String> },
+    /// Load the voice ahead of time, so the first sentence does not wait for it.
+    Preload(VoiceSpec),
     Unload,
+}
+
+/// An utterance being spoken while its text still arrives. Each `say` is
+/// synthesized as soon as the previous one is, and plays after it. Dropping the
+/// stream ends the utterance once everything said has played.
+pub struct SpeechStream {
+    pub generation: u64,
+    tx: mpsc::Sender<String>,
+}
+
+impl SpeechStream {
+    pub fn say(&self, sentence: &str) {
+        let _ = self.tx.send(sentence.to_string());
+    }
 }
 
 /// How one utterance ended.
@@ -110,9 +127,23 @@ impl TtsHandle {
 
     /// Speak `text`, replacing whatever is playing. Returns the utterance's generation.
     pub fn speak(&self, text: &str, voice: VoiceSpec, speed: f32) -> u64 {
+        let stream = self.begin(voice, speed);
+        let mut sentences = sanitize::sentences(text);
+        if sentences.is_empty() {
+            sentences.push(text.to_string());
+        }
+        for sentence in &sentences {
+            stream.say(sentence);
+        }
+        stream.generation
+    }
+
+    /// Start an utterance whose sentences are added later, replacing whatever is playing.
+    pub fn begin(&self, voice: VoiceSpec, speed: f32) -> SpeechStream {
         let generation = self.interrupt();
-        let _ = self.tx.send(Cmd::Speak { text: text.to_string(), voice, speed, generation });
-        generation
+        let (tx, sentences) = mpsc::channel();
+        let _ = self.tx.send(Cmd::Speak { voice, speed, generation, sentences });
+        SpeechStream { generation, tx }
     }
 
     /// Stop playback at once and drop queued speech (barge-in).
@@ -126,6 +157,11 @@ impl TtsHandle {
             sink.stop();
         }
         generation
+    }
+
+    /// Load `voice` in the background if it is not loaded yet.
+    pub fn preload(&self, voice: VoiceSpec) {
+        let _ = self.tx.send(Cmd::Preload(voice));
     }
 
     /// Stop speaking and free the model (used by mute).
@@ -164,24 +200,22 @@ fn worker(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, on_end: impl Fn(u64, Spe
                 loaded_voice = None;
                 shared.loaded.store(false, Ordering::SeqCst);
             }
-            Cmd::Speak { text, voice, speed, generation } => {
+            Cmd::Preload(voice) => {
+                if let Err(e) = ensure_loaded(engine.as_mut(), &mut loaded_voice, &shared, &voice) {
+                    tracing::warn!("could not preload the voice: {e:#}");
+                }
+                *shared.last_used.lock() = Instant::now();
+            }
+            Cmd::Speak { voice, speed, generation, sentences } => {
                 if !current(generation) {
                     on_end(generation, SpeechEnd::Cancelled);
                     continue;
                 }
-                if loaded_voice.as_ref() != Some(&voice) || !engine.is_loaded() {
-                    let started = Instant::now();
-                    if let Err(e) = engine.load(&voice) {
-                        loaded_voice = None;
-                        shared.loaded.store(false, Ordering::SeqCst);
-                        on_end(generation, SpeechEnd::Failed(format!("{e:#}")));
-                        continue;
-                    }
-                    tracing::info!("loaded TTS voice {} in {:?}", voice.id, started.elapsed());
-                    loaded_voice = Some(voice);
-                    shared.loaded.store(true, Ordering::SeqCst);
+                if let Err(e) = ensure_loaded(engine.as_mut(), &mut loaded_voice, &shared, &voice) {
+                    on_end(generation, SpeechEnd::Failed(format!("{e:#}")));
+                    continue;
                 }
-                let end = play(engine.as_mut(), &shared, &text, speed, generation);
+                let end = play(engine.as_mut(), &shared, &sentences, speed, generation);
                 *shared.last_used.lock() = Instant::now();
                 on_end(generation, end);
             }
@@ -189,8 +223,36 @@ fn worker(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, on_end: impl Fn(u64, Spe
     }
 }
 
-/// Synthesize sentence by sentence, so the first one plays while the rest render.
-fn play(engine: &mut dyn TtsEngine, shared: &Shared, text: &str, speed: f32, generation: u64) -> SpeechEnd {
+fn ensure_loaded(
+    engine: &mut dyn TtsEngine,
+    loaded_voice: &mut Option<VoiceSpec>,
+    shared: &Shared,
+    voice: &VoiceSpec,
+) -> Result<()> {
+    if loaded_voice.as_ref() == Some(voice) && engine.is_loaded() {
+        return Ok(());
+    }
+    let started = Instant::now();
+    if let Err(e) = engine.load(voice) {
+        *loaded_voice = None;
+        shared.loaded.store(false, Ordering::SeqCst);
+        return Err(e);
+    }
+    tracing::info!("loaded TTS voice {} in {:?}", voice.id, started.elapsed());
+    *loaded_voice = Some(voice.clone());
+    shared.loaded.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Synthesize each sentence as it arrives and queue it behind the one playing,
+/// so the next renders while the current plays.
+fn play(
+    engine: &mut dyn TtsEngine,
+    shared: &Shared,
+    sentences: &mpsc::Receiver<String>,
+    speed: f32,
+    generation: u64,
+) -> SpeechEnd {
     let current = || shared.generation.load(Ordering::SeqCst) == generation;
     let (_stream, handle) = match OutputStream::try_default() {
         Ok(pair) => pair,
@@ -206,16 +268,34 @@ fn play(engine: &mut dyn TtsEngine, shared: &Shared, text: &str, speed: f32, gen
         return SpeechEnd::Cancelled;
     }
 
-    let mut sentences = sanitize::sentences(text);
-    if sentences.is_empty() {
-        sentences.push(text.to_string());
-    }
-    for sentence in sentences {
+    let started = Instant::now();
+    let mut first = true;
+    loop {
+        let sentence = match sentences.recv_timeout(std::time::Duration::from_millis(25)) {
+            Ok(sentence) => sentence,
+            // Waiting for the reply to continue; give up at once when interrupted.
+            Err(mpsc::RecvTimeoutError::Timeout) if current() => continue,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                shared.sink.lock().take();
+                return SpeechEnd::Cancelled;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
         if !current() {
             return SpeechEnd::Cancelled;
         }
+        let rendering = Instant::now();
         match engine.synthesize(&sentence, speed) {
-            Ok((samples, rate)) if !samples.is_empty() => sink.append(SamplesBuffer::new(1, rate, samples)),
+            Ok((samples, rate)) if !samples.is_empty() => {
+                let seconds = samples.len() as f32 / rate as f32;
+                let took = rendering.elapsed().as_secs_f32();
+                if first {
+                    tracing::debug!("first audio {:?} after the utterance began", started.elapsed());
+                    first = false;
+                }
+                tracing::debug!("synthesized {seconds:.2} s of speech in {took:.2} s (real-time factor {:.2})", took / seconds.max(0.01));
+                sink.append(SamplesBuffer::new(1, rate, samples))
+            }
             Ok(_) => {}
             Err(e) => {
                 sink.stop();

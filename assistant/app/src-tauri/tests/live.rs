@@ -174,3 +174,101 @@ fn whisper_handles_silence() {
     // An unoptimized whisper.cpp build takes over ten seconds here.
     assert!(took < Duration::from_secs(6), "transcription took {took:?}");
 }
+
+/// Voice bake-off: for every installed voice, the load time, the time to the
+/// first audio of a typical intro (synthesis of its first sentence) and the
+/// real-time factor. Streaming has no gaps while the factor stays well below 1.
+/// Voices come from JARVIS_MODELS_DIR (default: the repository's `models/`).
+/// JARVIS_DOWNLOAD_VOICES=id,id downloads catalog voices first;
+/// JARVIS_VOICE_SAMPLES=<folder> writes the spoken intro of each voice as a WAV.
+#[tokio::test]
+#[ignore]
+async fn voice_latency() {
+    use jar_vis_lib::models::{ModelKind, ModelManager};
+    use jar_vis_lib::tts::sherpa::SherpaEngine;
+    use jar_vis_lib::tts::TtsEngine;
+
+    let dir = std::env::var("JARVIS_MODELS_DIR").map(PathBuf::from).unwrap_or_else(|_| plain(repo_root().join("models")));
+    let models = ModelManager::new(dir.clone());
+    for id in std::env::var("JARVIS_DOWNLOAD_VOICES").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if !models.is_installed(id) {
+            println!("downloading {id}…");
+            models.download(id, |_, _| {}).await.unwrap_or_else(|e| panic!("download {id}: {e:#}"));
+        }
+    }
+    let samples_dir = std::env::var("JARVIS_VOICE_SAMPLES").ok().map(PathBuf::from);
+    let voices: Vec<String> =
+        models.list().into_iter().filter(|m| m.kind == ModelKind::Tts && m.installed).map(|m| m.id).collect();
+    assert!(!voices.is_empty(), "no voice installed in {}", dir.display());
+    let intro = [
+        "Team Atlas owns the billing service.",
+        "I found it in the CODEOWNERS file of the billing repository, last changed in May.",
+        "The full list of owners is in the panel.",
+    ];
+    let slow = tokio::task::spawn_blocking(move || {
+        let mut slow = Vec::new();
+        for id in voices {
+            let voice = models.voice(&id).expect("voice");
+            let mut tts = SherpaEngine::default();
+            let started = std::time::Instant::now();
+            tts.load(&voice).expect("load voice");
+            let load = started.elapsed();
+            // The first synthesis warms the engine up, as the first sentence of a session does.
+            let _ = tts.synthesize("Ready.", 1.0);
+            let mut first = None;
+            let (mut audio, mut work) = (0.0f32, 0.0f32);
+            let mut wav: Vec<f32> = Vec::new();
+            let mut wav_rate = 0;
+            for sentence in intro {
+                let t = std::time::Instant::now();
+                let (samples, rate) = tts.synthesize(sentence, 1.0).expect("synthesize");
+                let took = t.elapsed();
+                first.get_or_insert(took);
+                audio += samples.len() as f32 / rate as f32;
+                work += took.as_secs_f32();
+                wav.extend(&samples);
+                wav.extend(std::iter::repeat_n(0.0, rate as usize / 5));
+                wav_rate = rate;
+            }
+            if let Some(dir) = &samples_dir {
+                std::fs::create_dir_all(dir).expect("samples folder");
+                write_wav(&dir.join(format!("{id}.wav")), &wav, wav_rate);
+            }
+            println!(
+                "{id}: load {load:?}, first audio {:?}, real-time factor {:.2} ({audio:.1} s of speech in {work:.2} s)",
+                first.unwrap(),
+                work / audio
+            );
+            if work / audio >= 1.0 {
+                slow.push(id);
+            }
+        }
+        slow
+    })
+    .await
+    .expect("latency task");
+    assert!(slow.is_empty(), "slower than real time, so streaming would pause: {slow:?}");
+}
+
+/// 16-bit mono PCM WAV.
+fn write_wav(path: &std::path::Path, samples: &[f32], rate: u32) {
+    let data: Vec<u8> = samples
+        .iter()
+        .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())
+        .collect();
+    let mut out = Vec::with_capacity(44 + data.len());
+    out.extend(b"RIFF");
+    out.extend(&(36 + data.len() as u32).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(&16u32.to_le_bytes());
+    out.extend(&1u16.to_le_bytes()); // PCM
+    out.extend(&1u16.to_le_bytes()); // mono
+    out.extend(&rate.to_le_bytes());
+    out.extend(&(rate * 2).to_le_bytes());
+    out.extend(&2u16.to_le_bytes());
+    out.extend(&16u16.to_le_bytes());
+    out.extend(b"data");
+    out.extend(&(data.len() as u32).to_le_bytes());
+    out.extend(&data);
+    std::fs::write(path, out).expect("write wav");
+}

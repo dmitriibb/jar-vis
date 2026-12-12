@@ -10,6 +10,7 @@ Run from `assistant/app/src-tauri`.
 | `cargo test --test live opencode_round_trip -- --ignored --nocapture` | Service discovery, auth, event stream, agents, session create / list / prompt / delete | opencode running and signed in |
 | `cargo test --test live speech_round_trip -- --ignored --nocapture` | Model download and checksum, Piper synthesis, resampling, Whisper transcription | Network on first run (130 MB) |
 | `cargo test --test live whisper_handles_silence -- --ignored --nocapture` | Silence is dropped, and Whisper is built optimized | The speech model from the test above |
+| `cargo test --test live voice_latency -- --ignored --nocapture` | Per installed voice: load time, time to first audio of a sentence, real-time factor (must stay below 1) | Voices in `JARVIS_MODELS_DIR` (default: the repository's `models/`) |
 
 `opencode_round_trip` fails when the model provider rejects opencode's credentials. Set
 `JARVIS_ALLOW_PROVIDER_ERROR=1` to check everything except the model's answer.
@@ -41,6 +42,7 @@ Silicon) for every push and pull request, plus the Web, Server and Knowledge tes
 | 2026-12-11 | Windows 11 x64 | same, after P1 | `cargo test --lib` 91 passed. Live `opencode_round_trip` with the global `jarvis` agent passed. Physical voice check: a new session starts in the projects folder with `jarvis`, and "Note that …" writes the data folder's `notes/` without a permission prompt. |
 | 2026-12-11 | Windows 11 x64 | same, after P2 | `cargo test --lib` 91 passed, live `opencode_round_trip` passed, `npm run check` 0 errors. The brain drawer works in the real panel: agent, model and thinking level switch, and the choice survives a restart. |
 | 2026-12-12 | Windows 11 x64 | same, Docker Desktop 29.10 (VMM) | `cargo test --lib` 94 passed; knowledge `cargo test`, clippy, `retrieval` and `memory` real-database tests passed. Postgres on a Windows bind mount survives container removal. Desktop starts memory, registers `jarvis_memory` in OpenCode, writes a daily backup. Jarvis sessions: remember, recall by a reworded question, forget, all without permission prompts. |
+| 2026-12-12 | Windows 11 x64 | same, after P4 | `cargo test --lib` 102 passed. `voice_latency`: Piper lessac-medium first audio 62–70 ms, real-time factor 0.03; ryan-high 287 ms, 0.15; Kokoro int8 2.8 s, 1.18 (too slow on this CPU). Physical check: speech starts while the answer streams, and Right Ctrl silences it at once. |
 
 ## Manual checklist
 
@@ -89,6 +91,10 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
 - [ ] Restart Jar-vis: it continues in the same session.
 
 ### Speech output
+
+- [x] Speech starts while the panel still shows "working…" (the log says "speaking the intro … while the answer streams").
+- [x] Pressing the push-to-talk key while it speaks silences it at once, and nothing more of that answer is spoken.
+- [ ] A permission request during the intro is announced after the current sentence.
 
 - [ ] The summary starts speaking within about a second of the answer arriving.
 - [ ] Holding the key while it speaks stops it at once.

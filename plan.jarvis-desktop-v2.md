@@ -1,6 +1,24 @@
 # Jarvis Desktop v2: a local work assistant on Windows and macOS
 
-Date: 2026-12-12. Status: P0–P2 done on Windows, P3 working on Windows; macOS CI waits for the first push.
+Date: 2026-12-12. Status: P0–P4 done on Windows (P3 with a few manual checks open); macOS CI waits for the first push.
+
+- **P4 on Windows (streaming speech):**
+  - `reply::IntroStream` hands out the spoken intro sentence by sentence from the text deltas, with the rules of
+    `reply::split`: stop at the separator, a code fence, 50 words or `max_spoken_chars`; without a separator only the
+    first two sentences of the first paragraph, later ones held until a separator releases them.
+  - The TTS worker takes an utterance as a stream of sentences (`TtsHandle::begin` / `SpeechStream::say`); each is
+    synthesized on arrival and queued behind the one playing. Interrupting bumps the generation and stops the sink.
+  - The orchestrator streams only its own turns, speaks the summary at the end only if nothing streamed, preloads the
+    voice when a turn is sent, silences the rest of the intro on barge-in, stop, abort and permission replies, and
+    queues a permission announcement after the current sentence.
+  - Measured: Piper lessac-medium gives first audio 62 ms after a sentence arrives and a real-time factor of 0.03,
+    so the sherpa-onnx callback API was not needed. On a real question speech began 1.3 s before the turn ended;
+    the model writes its final text fast, so the gain grows with longer answers.
+  - Jarvis may run read-only `git -C <folder> …` commands without asking.
+  - Voice bake-off on Windows (`voice_latency`): Piper lessac-medium first audio 70 ms, real-time factor 0.03;
+    Piper ryan-high 287 ms, 0.15; Kokoro int8 2.8 s, 1.18 (slower than real time, so streaming would pause). The
+    user listened to samples and kept lessac-medium as the default.
+- **P4 open:** repeat the bake-off on the M3, where Kokoro may be fast enough.
 
 - **P3 on Windows (memory):**
   - The knowledge service gained tags, a keyword index and local embeddings (fastembed, bge-small-en-v1.5 quantized,
