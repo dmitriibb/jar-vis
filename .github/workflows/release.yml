@@ -45,6 +45,21 @@ jobs:
         with:
           workspaces: assistant/app/src-tauri
 
+      # sherpa-onnx downloads its libraries into the user cache folder, not into
+      # target/. A build restored from rust-cache skips the download, so keep
+      # that folder with it or the link fails (LNK1181: cargs.lib).
+      - uses: actions/cache@v4
+        id: sherpa
+        with:
+          path: |
+            ~/AppData/Local/sherpa-rs
+            ~/Library/Caches/sherpa-rs
+          key: sherpa-${{ runner.os }}-${{ matrix.rust_target }}-${{ hashFiles('assistant/app/src-tauri/Cargo.lock') }}
+
+      - name: Download the sherpa-onnx libraries again
+        if: steps.sherpa.outputs.cache-hit != 'true'
+        run: cargo clean -p sherpa-rs-sys --manifest-path src-tauri/Cargo.toml --release ${{ matrix.rust_target && format('--target {0}', matrix.rust_target) || '' }}
+
       # whisper.cpp needs libclang for bindgen. The Windows runner ships LLVM here.
       - name: Point bindgen at libclang (Windows)
         if: runner.os == 'Windows'
