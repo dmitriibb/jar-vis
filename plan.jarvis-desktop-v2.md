@@ -232,7 +232,7 @@ All development runs on Windows, and the Mac only gets finished work. So the Win
    - `cargo test --lib` and `npm run check` pass.
    - `npm run tauri dev` starts.
    - A physical voice round trip works against OpenCode 2.5.1, which is newer than v1 was built against. Fix API drift.
-3. **CI on every push and pull request:** a new workflow builds Desktop and runs unit tests on `windows-latest` and `macos-14` (arm64), plus the knowledge service tests.
+3. **CI on every push and pull request:** a new workflow builds Desktop and runs unit tests on `windows-latest` and `macos-latest` (arm64; `macos-14` was retired), plus the knowledge service tests.
    - This is how macOS compile, link and test failures are caught while developing on Windows.
    - The release workflow is unchanged.
 4. **Platform rules for new code:**
@@ -498,7 +498,7 @@ Each phase extends `INSTALL.md` and the scripts, and adds its checks to `docs/TE
   - memory round trip over MCP against the compose stack;
   - an OpenCode agent-list check that `jarvis` is installed globally.
 - **Benchmark records:** STT and TTS bake-off results are committed as a short table in `docs/TESTING.md`. They contain only synthetic or self-recorded test prompts, never work content.
-- **CI** (W0): build, `cargo test --lib`, `npm run check` and the knowledge service tests run on `windows-latest` and `macos-14` for every push and pull request. Live tests do not run in CI.
+- **CI** (W0): build, `cargo test --lib`, `npm run check` and the knowledge service tests run on `windows-latest` and `macos-latest` for every push and pull request. Live tests do not run in CI.
 - **Manual:** the existing checklist in `docs/TESTING.md`, plus memory, the drawer, data-folder move, and install from a clean clone. It gets separate Windows and macOS columns. Windows is filled in each phase and macOS in P7.
 
 ## 7. Privacy and repository rules
@@ -513,7 +513,7 @@ Each phase extends `INSTALL.md` and the scripts, and adds its checks to `docs/TE
 - In OpenCode v2: the paths for global agents, skills and MCP servers, how a model `variant` (thinking level) is sent with a prompt or session, and whether OpenChamber lists globally installed agents.
 - Whether Postgres works reliably on a Docker Desktop bind mount, on Windows (NTFS shared into the Docker VMM or WSL 2 backend) and on the Mac (see the W3 risk).
 - Which OpenCode 2.5.1 API changes affect the v1 adapter, which was built against an earlier 2.x.
-- Whether CI's `macos-14` runner can build sherpa-onnx static and whisper with Metal without the cache timing out. If not, build the macOS job with `--no-default-features` and run the speech crates in a separate, less frequent job.
+- Whether CI's `macos-latest` runner can build sherpa-onnx static and whisper with Metal without the cache timing out. If not, build the macOS job with `--no-default-features` and run the speech crates in a separate, less frequent job.
 - Which sherpa-onnx streaming models and callback APIs `sherpa-rs` 0.6 exposes. Upgrading the crate or binding the C API directly may be needed.
 - How to keep macOS permissions across rebuilds with local signing.
 - Whether the work laptop's management software (MDM) blocks Accessibility for self-built apps. If it does, use the pet's hold-to-talk and the panel microphone button as fallbacks.

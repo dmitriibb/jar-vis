@@ -18,7 +18,7 @@ jobs:
           - os: windows-latest
             # Ships the sherpa-onnx DLLs next to the executable.
             args: "--config src-tauri/bundle.windows.json"
-          - os: macos-14
+          - os: macos-latest
             args: "--target aarch64-apple-darwin"
             rust_target: aarch64-apple-darwin
           - os: macos-13
@@ -29,9 +29,9 @@ jobs:
       run:
         working-directory: assistant/app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
