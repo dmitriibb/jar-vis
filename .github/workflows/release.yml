@@ -69,6 +69,13 @@ jobs:
         shell: pwsh
         run: echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
 
+      # sherpa-rs-sys copies its DLLs into target/<profile>/deps, which recent Cargo
+      # no longer creates before build scripts run (unit tests: debug; installer: release).
+      - name: Pre-create the deps folders (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force src-tauri/target/debug/deps, src-tauri/target/release/deps | Out-Null
+
       - run: npm ci
 
       # The Rust build embeds the frontend, so it has to exist first.
