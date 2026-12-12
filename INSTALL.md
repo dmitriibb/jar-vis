@@ -10,6 +10,7 @@ problem, after `git pull`, or just to check. Finished steps print `OK` and are s
 ## Before you start
 
 - **Windows 11 x64** or a **Mac with Apple Silicon**.
+- On Windows, a checkout path of at most 70 characters (for example `C:\src\jar-vis`).
 - **OpenCode 2.x**, installed from [opencode.ai](https://opencode.ai) and signed in with `opencode auth login`.
 - **Docker Desktop**, installed and running, for memory. Without it, use `-NoMemory` / `--no-memory`; Jarvis then
   keeps notes only.
@@ -83,6 +84,7 @@ something; the line says what) or `INFO`. The exit code is 1 when anything needs
 | Line | What to do |
 |---|---|
 | Windows 11 x64 / macOS on Apple Silicon | Not supported on this computer. |
+| checkout path length (Windows) | The C++ build fails past Windows' 260-character path limit. Clone the repository to a short path, such as `C:\src\jar-vis`, and run the script from there. |
 | winget | Install "App Installer" from the Microsoft Store, then re-run. |
 | Visual Studio C++ tools / Windows SDK | Install Visual Studio or Build Tools with the "Desktop development with C++" workload (it includes an SDK). This needs admin rights, so the user does it. |
 | Xcode command-line tools | Run `xcode-select --install` and finish the dialog. |

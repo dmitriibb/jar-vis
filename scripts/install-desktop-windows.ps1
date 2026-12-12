@@ -139,6 +139,15 @@ function Step-Prerequisites {
         Write-Result 'ACTION NEEDED' 'Windows 11 x64' "found build $build; Jarvis Desktop supports Windows 11 x64"
     }
 
+    # whisper.cpp's CMake build writes MSBuild logs about 185 characters below the checkout, and
+    # MSBuild's file tracker fails past Windows' 260-character path limit.
+    $repo = Split-Path -Parent $PSScriptRoot
+    if ($repo.Length -le 70) {
+        Write-Result OK 'checkout path length' "$($repo.Length) characters"
+    } else {
+        Write-Result 'ACTION NEEDED' 'checkout path length' "$repo is $($repo.Length) characters; the build needs 70 or fewer. Clone to a shorter path such as C:\src\jar-vis"
+    }
+
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
         Write-Result 'ACTION NEEDED' 'winget' 'install "App Installer" from the Microsoft Store, then re-run'
         return
