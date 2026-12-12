@@ -176,11 +176,62 @@ fn image_exists(bin: &Path) -> bool {
 }
 
 /// Build the service image from a source checkout (development and the installer).
-pub fn build_image(repo: &Path) -> Result<()> {
+/// The image is labeled with a hash of its sources, so an unchanged checkout is
+/// not rebuilt. `show_output` lets Docker's progress through to the console.
+pub fn build_image(repo: &Path, show_output: bool) -> Result<()> {
     let bin = find_docker().ok_or_else(|| anyhow!("docker is not installed"))?;
+    let source = source_hash(repo)?;
+    let mut inspect = docker(&bin);
+    inspect.args(["image", "inspect", "--format", "{{ index .Config.Labels \"jarvis.source\" }}", IMAGE]);
+    if inspect.output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == source) {
+        return Ok(());
+    }
     let mut cmd = docker(&bin);
-    cmd.arg("build").arg("-t").arg(IMAGE).arg("-f").arg(repo.join("deploy").join("Dockerfile.knowledge")).arg(repo);
-    run(cmd, "building the memory image").map(|_| ())
+    cmd.arg("build").arg("-t").arg(IMAGE).arg("--label").arg(format!("jarvis.source={source}"));
+    cmd.arg("-f").arg(repo.join("deploy").join("Dockerfile.knowledge")).arg(repo);
+    if !show_output {
+        return run(cmd, "building the memory image").map(|_| ());
+    }
+    let status = cmd.status().context("could not run docker build")?;
+    if !status.success() {
+        bail!("building the memory image failed; see the Docker output above");
+    }
+    Ok(())
+}
+
+/// SHA-256 over the files the image is built from: the Dockerfile and
+/// `services/knowledge` without build output and local settings.
+fn source_hash(repo: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let root = repo.join("services").join("knowledge");
+    let mut files = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).with_context(|| format!("read {}", dir.display()))?.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == "target" || name == "node_modules" || name.starts_with(".env") || name == ".data" {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    let mut hash = Sha256::new();
+    for file in std::iter::once(repo.join("deploy").join("Dockerfile.knowledge")).chain(files) {
+        let rel = file.strip_prefix(repo).unwrap_or(&file).to_string_lossy().replace('\\', "/");
+        // Git may check text out with CRLF on Windows; hash it as LF so every platform agrees.
+        let bytes: Vec<u8> = std::fs::read(&file)?.into_iter().filter(|b| *b != b'\r').collect();
+        hash.update(rel.as_bytes());
+        hash.update([0]);
+        hash.update(&bytes);
+        hash.update([0]);
+    }
+    Ok(hash.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect())
 }
 
 // ---- health and lifecycle --------------------------------------------------------
@@ -236,18 +287,45 @@ pub fn ensure_running(config: &Config, repo: Option<&Path>, on_progress: &dyn Fn
     if !image_exists(&bin) {
         let Some(repo) = repo else { return Status::NoImage };
         on_progress(Status::Starting { detail: "building the memory image, which takes a few minutes the first time".into() });
-        if let Err(e) = build_image(repo) {
+        if let Err(e) = build_image(repo, false) {
             return Status::Error { detail: format!("{e:#}") };
         }
     }
+    up(&bin, config, &secrets, on_progress)
+}
+
+/// For the installer: rebuild the image from `repo` (quick when nothing changed)
+/// and apply it, so `git pull` plus a re-run updates the service.
+pub fn install(config: &Config, repo: &Path, on_progress: &dyn Fn(Status)) -> Status {
+    if !config.memory.enabled || !config.has_data_dir() {
+        return Status::Off;
+    }
+    let Some(bin) = find_docker() else { return Status::NoDocker { detail: "Docker is not installed".into() } };
+    if let Err(detail) = engine_running(&bin) {
+        return Status::NoDocker { detail: format!("Docker is not running ({detail})") };
+    }
+    let secrets = match ensure_files(config) {
+        Ok(s) => s,
+        Err(e) => return Status::Error { detail: format!("{e:#}") },
+    };
+    on_progress(Status::Starting { detail: "building the memory image if its sources changed (about 15 minutes the first time)".into() });
+    if let Err(e) = build_image(repo, true) {
+        return Status::Error { detail: format!("{e:#}") };
+    }
+    up(&bin, config, &secrets, on_progress)
+}
+
+/// `docker compose up` (which recreates a container whose image changed), then
+/// wait up to a minute for health.
+fn up(bin: &Path, config: &Config, secrets: &Secrets, on_progress: &dyn Fn(Status)) -> Status {
     on_progress(Status::Starting { detail: "starting the memory containers".into() });
-    let mut up = compose(&bin, config);
+    let mut up = compose(bin, config);
     up.args(["up", "-d", "--remove-orphans"]);
     if let Err(e) = run(up, "starting memory") {
         return Status::Error { detail: format!("{e:#}") };
     }
     for _ in 0..30 {
-        if let Some(search) = health(&secrets) {
+        if let Some(search) = health(secrets) {
             return Status::Running { search };
         }
         std::thread::sleep(Duration::from_secs(2));

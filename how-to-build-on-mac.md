@@ -1,5 +1,8 @@
 # Build Jar-vis Desktop on macOS
 
+To install, run `scripts/install-desktop-macos.sh` as described in [INSTALL.md](INSTALL.md). It does the steps below and
+the setup after them. This page describes the manual build.
+
 Install the tools on the Mac and sign in to [OpenCode](https://opencode.ai) with `opencode auth login`.
 
 ```sh

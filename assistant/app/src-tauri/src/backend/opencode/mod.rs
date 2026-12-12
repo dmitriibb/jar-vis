@@ -101,6 +101,13 @@ impl OpenCodeBackend {
         Client { http: &self.http, conn: &conn }.delete_session(id).await
     }
 
+    /// The MCP servers opencode loaded for `dir`, with their status. Used by
+    /// `jarvis-setup check`.
+    pub async fn list_mcp(&self, dir: &Path) -> Result<Vec<(String, String)>> {
+        let conn = self.conn()?;
+        Client { http: &self.http, conn: &conn }.list_mcp(dir).await
+    }
+
     fn conn(&self) -> Result<Conn> {
         self.conn.read().clone().ok_or_else(|| anyhow!("not connected to opencode"))
     }

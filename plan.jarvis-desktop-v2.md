@@ -1,6 +1,22 @@
 # Jarvis Desktop v2: a local work assistant on Windows and macOS
 
-Date: 2026-12-12. Status: P0–P5 done on Windows (P3 with a few manual checks open); macOS CI waits for the first push.
+Date: 2026-12-12. Status: P0–P6 done on Windows (P3 with a few manual checks open); macOS CI waits for the first push; the macOS
+install script waits for P7.
+
+- **P6 on Windows (automatic installation):**
+  - `jarvis-setup` (`src-tauri/src/bin/jarvis-setup.rs`) does what the app knows how to do, so both platform scripts
+    stay thin: `setup` (data and projects folders, `config.toml` with the wizard's answers, memory, speech models,
+    agents, skills and memory tools in OpenCode), `check` (the smoke test, ending with a speech round trip) and
+    `move-data` (the CLI form of Settings → Move data folder). It prints the scripts' `OK` / `FIXED` /
+    `ACTION NEEDED` lines.
+  - `scripts/install-desktop-windows.ps1`: prerequisites, build (skipped when newer than the sources), silent
+    per-user NSIS install into `%LOCALAPPDATA%\Jar-vis`, `jarvis-setup setup`, `jarvis-setup check`, launch.
+    `scripts/install-desktop-macos.sh` follows the same steps with Homebrew and `/Applications`; its first run is P7.
+  - The memory image carries a hash of its sources as a label, so re-runs skip the build and `git pull` with a
+    changed service rebuilds it; `docker compose up` then recreates the container.
+  - `INSTALL.md` (steps, expected output, what to do for each `ACTION NEEDED`, upgrade, move, uninstall), the
+    repository skill `.opencode/skills/install-jarvis-desktop` (OpenCode 2.5 lists skills; markdown commands in
+    `.opencode/commands` are not loaded), and the AGENTS.md rule that setup changes update all of them together.
 
 - **P5 on Windows (speech input):**
   - Bake-off with `src-tauri/examples/stt_bench.rs` (30 work-style prompts spoken by two Piper voices, 60 clips):

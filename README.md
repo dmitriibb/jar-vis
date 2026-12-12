@@ -12,7 +12,12 @@ Desktop microphone audio is processed on the computer. Web and Light send microp
 
 ## Desktop
 
-Install and sign in to OpenCode 2.x with `opencode auth login`. To build, install stable Rust, Node.js, CMake, LLVM/libclang 20, and the [Tauri 2 prerequisites](https://tauri.app/start/prerequisites/). On Windows, `scripts/install-desktop-windows.ps1` installs and checks these, including the LLVM 20.x pin and `LIBCLANG_PATH`; `scripts/doctor-desktop-windows.ps1` only checks. See the [Windows toolchain notes](docs/TESTING.md#windows-toolchain-notes). See [macOS build and permissions](how-to-build-on-mac.md) for that platform. A successful macOS build and physical voice test remain unverified in the project records.
+**To install, follow [INSTALL.md](INSTALL.md).** One script per platform (`scripts/install-desktop-windows.ps1`,
+`scripts/install-desktop-macos.sh`) checks and installs the tools, builds and installs the app, and sets up the data
+folder, memory, speech models and OpenCode, then runs a smoke test. In OpenCode, asking to "install jarvis desktop" in
+this repository does the same through the `install-jarvis-desktop` skill. The macOS script has not run on a Mac yet.
+
+For development, install the tools the same way, then:
 
 ```sh
 cd assistant/app

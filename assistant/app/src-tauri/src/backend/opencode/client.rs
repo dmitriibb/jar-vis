@@ -259,6 +259,21 @@ impl Client<'_> {
         Ok(())
     }
 
+    /// Name and status ("connected", "failed", …) of each MCP server for `dir`.
+    pub async fn list_mcp(&self, dir: &Path) -> Result<Vec<(String, String)>> {
+        let res: Data<Vec<Value>> =
+            Self::send(Self::at(self.request(Method::GET, "/api/mcp"), dir)).await?.json().await?;
+        Ok(res
+            .data
+            .iter()
+            .filter_map(|m| {
+                let name = m.get("name")?.as_str()?.to_string();
+                let status = m.pointer("/status/status").and_then(Value::as_str).unwrap_or("unknown").to_string();
+                Some((name, status))
+            })
+            .collect())
+    }
+
     pub async fn list_agents(&self, dir: &Path) -> Result<Vec<String>> {
         // opencode always has built-in agents. While it is still building the
         // instance for a directory the list is empty, so wait for it to fill.

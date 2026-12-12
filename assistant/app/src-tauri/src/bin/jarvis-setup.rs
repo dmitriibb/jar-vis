@@ -1,0 +1,489 @@
+//! `jarvis-setup`: the parts of installing Jar-vis Desktop that the app itself
+//! knows how to do, for the install scripts and for agents.
+//!
+//! ```text
+//! jarvis-setup setup [--data-dir <folder>] [--projects-dir <folder>] [--no-memory]
+//! jarvis-setup check [--no-speech]
+//! jarvis-setup move-data <new folder>
+//! ```
+//!
+//! - `setup` is idempotent: data folder and config, memory (Docker), speech models,
+//!   and the agents, skills and memory tools in OpenCode's global config.
+//! - `check` changes nothing (it may start OpenCode's background service) and
+//!   ends with a speech round trip: synthesize a sentence, then transcribe it.
+//! - `move-data` copies the data folder, checks the copy and switches to it,
+//!   with memory stopped meanwhile. The old folder is left for you to delete.
+//!
+//! Each line starts with OK, FIXED, ACTION NEEDED or INFO, like the install
+//! scripts. The exit code is 1 when anything needs action. Quit Jar-vis before
+//! `setup` or `move-data`, which write its config.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use jar_vis_lib::backend::opencode::{server::opencode_config_dir, OpenCodeBackend};
+use jar_vis_lib::backend::AgentBackend;
+use jar_vis_lib::config::{self, Config};
+use jar_vis_lib::memory::{self, Status};
+use jar_vis_lib::models::ModelManager;
+use jar_vis_lib::{datadir, personas};
+
+const USAGE: &str = "usage:
+  jarvis-setup setup [--data-dir <folder>] [--projects-dir <folder>] [--no-memory]
+  jarvis-setup check [--no-speech]
+  jarvis-setup move-data <new folder>";
+
+#[derive(Default)]
+struct Report {
+    needs_action: usize,
+}
+
+impl Report {
+    fn line(&mut self, status: &str, name: &str, detail: impl AsRef<str>) {
+        if status == "ACTION NEEDED" {
+            self.needs_action += 1;
+        }
+        let detail = detail.as_ref();
+        if detail.is_empty() {
+            println!("{status:<14} {name}");
+        } else {
+            println!("{status:<14} {name} - {detail}");
+        }
+    }
+    fn ok(&mut self, name: &str, detail: impl AsRef<str>) {
+        self.line("OK", name, detail);
+    }
+    fn fixed(&mut self, name: &str, detail: impl AsRef<str>) {
+        self.line("FIXED", name, detail);
+    }
+    fn action(&mut self, name: &str, detail: impl AsRef<str>) {
+        self.line("ACTION NEEDED", name, detail);
+    }
+    fn info(&mut self, name: &str, detail: impl AsRef<str>) {
+        self.line("INFO", name, detail);
+    }
+    fn exit(&self) -> ExitCode {
+        if self.needs_action > 0 {
+            ExitCode::from(1)
+        } else {
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+struct Args {
+    command: String,
+    data_dir: Option<PathBuf>,
+    projects_dir: Option<PathBuf>,
+    target: Option<PathBuf>,
+    memory: bool,
+    speech: bool,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut raw = std::env::args().skip(1);
+    let command = raw.next().ok_or("no command")?;
+    let mut args = Args { command, data_dir: None, projects_dir: None, target: None, memory: true, speech: true };
+    while let Some(arg) = raw.next() {
+        match arg.as_str() {
+            "--data-dir" => args.data_dir = Some(raw.next().ok_or("--data-dir needs a folder")?.into()),
+            "--projects-dir" => args.projects_dir = Some(raw.next().ok_or("--projects-dir needs a folder")?.into()),
+            "--no-memory" => args.memory = false,
+            "--no-speech" => args.speech = false,
+            other if !other.starts_with("--") && args.target.is_none() => args.target = Some(other.into()),
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    Ok(args)
+}
+
+fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut report = Report::default();
+    match args.command.as_str() {
+        "setup" => setup(&args, &mut report, &runtime),
+        "check" => check(&args, &mut report, &runtime),
+        "move-data" => match &args.target {
+            Some(dest) => move_data(dest, &mut report),
+            None => {
+                eprintln!("move-data needs the new folder\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        },
+        other => {
+            eprintln!("unknown command {other}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    }
+    report.exit()
+}
+
+/// Paths as the user typed them, without the `\\?\` prefix that canonicalizing adds on Windows.
+fn shown(path: &Path) -> String {
+    let s = path.to_string_lossy().into_owned();
+    s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(s)
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| shown(&p.canonicalize().unwrap_or_else(|_| p.to_path_buf())).to_lowercase().replace('\\', "/");
+    norm(a).trim_end_matches('/') == norm(b).trim_end_matches('/')
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map(|d| d.join(path)).unwrap_or_else(|_| path.to_path_buf())
+    }
+}
+
+// ---- setup ------------------------------------------------------------------------
+
+fn setup(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
+    println!("\n[config] Data folder, projects folder and settings ({})", shown(&config::config_path()));
+    let loaded = config::load();
+    for warning in &loaded.warnings {
+        report.info("config.toml", warning);
+    }
+    let original = loaded.config.clone();
+    let mut cfg = loaded.config;
+
+    // Data folder: the flag, else the one already configured, else the suggestion.
+    let wanted = args.data_dir.as_deref().map(absolute);
+    match (&wanted, cfg.has_data_dir()) {
+        (Some(dir), true) if !same_dir(dir, &cfg.data_dir()) => {
+            if let Err(e) = memory::stop(&cfg) {
+                report.info("memory", format!("could not stop it before switching: {e:#}"));
+            }
+            match datadir::use_dir(&cfg, dir) {
+                Ok(next) => {
+                    report.fixed(
+                        "data folder",
+                        format!(
+                            "switched from {} to {}; the old folder is unchanged (use `move-data` to move its content instead)",
+                            shown(&cfg.data_dir()),
+                            shown(dir)
+                        ),
+                    );
+                    cfg = next;
+                }
+                Err(e) => return report.action("data folder", format!("{e:#}")),
+            }
+        }
+        (_, true) => match personas::ensure_data_dir(&cfg.data_dir()) {
+            Ok(()) => report.ok("data folder", shown(&cfg.data_dir())),
+            Err(e) => return report.action("data folder", format!("{e:#}")),
+        },
+        (_, false) => {
+            let dir = wanted.unwrap_or_else(config::suggested_data_dir);
+            match datadir::use_dir(&cfg, &dir) {
+                Ok(next) => {
+                    report.fixed("data folder", shown(&dir));
+                    cfg = next;
+                }
+                Err(e) => return report.action("data folder", format!("{e:#}; pass --data-dir <folder>")),
+            }
+        }
+    }
+
+    // Projects folder: where new voice sessions start.
+    let unset = cfg.opencode.workspace_dir.trim().is_empty();
+    let projects = match &args.projects_dir {
+        Some(dir) => Some(absolute(dir)),
+        None if unset => Some(config::suggested_projects_dir()),
+        None => None,
+    };
+    if let Some(dir) = projects.filter(|d| unset || !same_dir(d, &cfg.workspace_dir())) {
+        if !dir.is_dir() {
+            return report.action("projects folder", format!("{} does not exist; create it or pass --projects-dir", shown(&dir)));
+        }
+        cfg.opencode.workspace_dir = shown(&dir);
+        report.fixed("projects folder", shown(&dir));
+    } else if cfg.workspace_dir().is_dir() {
+        report.ok("projects folder", shown(&cfg.workspace_dir()));
+    } else {
+        return report.action("projects folder", format!("{} does not exist; pass --projects-dir", shown(&cfg.workspace_dir())));
+    }
+
+    // Everything the first-run wizard would ask has an answer now.
+    if cfg.hotkey.key.trim().is_empty() {
+        cfg.hotkey.key = config::default_hotkey().into();
+    }
+    cfg.wizard_done = true;
+    if !args.memory {
+        cfg.memory.enabled = false;
+    }
+    if cfg != original || loaded.created {
+        match config::save(&cfg) {
+            Ok(()) => report.fixed("config.toml", format!("hotkey {}, memory {}", cfg.hotkey.key, on_off(cfg.memory.enabled))),
+            Err(e) => return report.action("config.toml", format!("{e:#}")),
+        }
+    } else {
+        report.ok("config.toml", format!("hotkey {}, memory {}", cfg.hotkey.key, on_off(cfg.memory.enabled)));
+    }
+
+    println!("\n[memory] Postgres and the memory service in Docker");
+    setup_memory(&cfg, report);
+
+    println!("\n[models] Speech models (checked against their checksums)");
+    let models = ModelManager::new(cfg.models_dir());
+    for (what, id) in [("speech recognition", cfg.stt.model.clone()), ("voice", cfg.tts.voice.clone())] {
+        if models.is_installed(&id) {
+            report.ok(what, &id);
+            continue;
+        }
+        println!("  downloading {id}…");
+        let last = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let progress = last.clone();
+        let result = runtime.block_on(models.download(&id, move |done, total| {
+                // A line per 10 %, so logs stay short.
+                let step = (done * 10).checked_div(total).unwrap_or(0);
+                if step > progress.swap(step, std::sync::atomic::Ordering::SeqCst) {
+                    println!("  {}%", step * 10);
+                }
+            }));
+        match result {
+            Ok(()) => report.fixed(what, &id),
+            Err(e) => report.action(what, format!("{id}: {e:#}; check the network and re-run")),
+        }
+    }
+
+    println!("\n[opencode] Agents, skills and memory tools in OpenCode's global config");
+    let target = opencode_config_dir();
+    match personas::sync(&cfg, &target) {
+        Ok(sync) => {
+            let detail = format!("{} (agents: {}; skills: {})", shown(&target), sync.agents.join(", "), sync.skills.join(", "));
+            if sync.changed {
+                report.fixed("agents and skills", detail);
+            } else {
+                report.ok("agents and skills", detail);
+            }
+            for warning in sync.warnings {
+                report.action("agents and skills", warning);
+            }
+            let registered = std::fs::read_to_string(target.join("opencode.json")).is_ok_and(|t| t.contains("jarvis_memory"));
+            match (cfg.memory.enabled, registered) {
+                (true, true) => report.ok("memory tools", "jarvis_memory registered"),
+                (true, false) => report.info("memory tools", "registered once memory runs (re-run, or Jar-vis does it when memory starts)"),
+                (false, _) => report.info("memory tools", "memory is off"),
+            }
+        }
+        Err(e) => report.action("agents and skills", format!("{e:#}")),
+    }
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+fn setup_memory(cfg: &Config, report: &mut Report) {
+    if !cfg.memory.enabled {
+        return report.info("memory", "off (turn it on in Settings → General, then re-run)");
+    }
+    let progress = |s: Status| {
+        if let Status::Starting { detail } = s {
+            println!("  {detail}…");
+        }
+    };
+    // A checkout can build the image; that also updates it after `git pull`.
+    let status = match config::detect_repo() {
+        Some(repo) => memory::install(cfg, &repo, &progress),
+        None => memory::ensure_running(cfg, None, &progress),
+    };
+    memory_line(report, &status);
+}
+
+fn memory_line(report: &mut Report, status: &Status) {
+    match status {
+        Status::Running { search } => report.ok("memory", format!("running, {search} search")),
+        Status::Off => report.info("memory", "off"),
+        Status::NoDocker { detail } => report.action("memory", format!("{detail}; start Docker Desktop and re-run")),
+        Status::NoImage => {
+            report.action("memory", "the jarvis-knowledge:local image is missing; run this from a Jar-vis checkout")
+        }
+        Status::Starting { detail } => report.action("memory", format!("not answering yet ({detail}); re-run in a minute")),
+        Status::Error { detail } => report.action("memory", detail),
+    }
+}
+
+// ---- check -----------------------------------------------------------------------
+
+fn check(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
+    println!("\n[config] {}", shown(&config::config_path()));
+    if !config::config_path().is_file() {
+        return report.action("config.toml", "missing; run: jarvis-setup setup");
+    }
+    let loaded = config::load();
+    let cfg = loaded.config;
+    for warning in &loaded.warnings {
+        report.action("config.toml", warning);
+    }
+    if !cfg.has_data_dir() || !cfg.wizard_done {
+        report.action("config.toml", "setup is not finished; run: jarvis-setup setup");
+    } else {
+        report.ok("config.toml", format!("hotkey {}", cfg.hotkey.key));
+    }
+    let data = cfg.data_dir();
+    if cfg.has_data_dir() && ["notes", "agents", "skills", "models/stt", "models/tts"].iter().all(|d| data.join(d).is_dir()) {
+        report.ok("data folder", shown(&data));
+    } else {
+        report.action("data folder", format!("{} is missing parts; run: jarvis-setup setup", shown(&data)));
+    }
+    if cfg.workspace_dir().is_dir() {
+        report.ok("projects folder", shown(&cfg.workspace_dir()));
+    } else {
+        report.action("projects folder", format!("{} does not exist", shown(&cfg.workspace_dir())));
+    }
+
+    println!("\n[memory]");
+    let status = memory::status(&cfg);
+    memory_line(report, &status);
+
+    println!("\n[models]");
+    let models = ModelManager::new(cfg.models_dir());
+    for (what, id) in [("speech recognition", &cfg.stt.model), ("voice", &cfg.tts.voice)] {
+        if models.is_installed(id) {
+            report.ok(what, id);
+        } else {
+            report.action(what, format!("{id} is not installed; run: jarvis-setup setup"));
+        }
+    }
+
+    println!("\n[opencode]");
+    let target = opencode_config_dir();
+    if target.join("agents").join(format!("{}.md", cfg.persona.active)).is_file() {
+        report.ok("agent file", shown(&target.join("agents").join(format!("{}.md", cfg.persona.active))));
+    } else {
+        report.action("agent file", format!("{} is not in {}; run: jarvis-setup setup", cfg.persona.active, shown(&target.join("agents"))));
+    }
+    runtime.block_on(check_opencode(&cfg, report));
+
+    if args.speech {
+        println!("\n[speech] Say a sentence with the voice, then transcribe it");
+        speech_round_trip(&cfg, &models, report);
+    }
+}
+
+async fn check_opencode(cfg: &Config, report: &mut Report) {
+    let backend = OpenCodeBackend::new(cfg.opencode.clone());
+    match backend.connect().await {
+        Ok(info) => {
+            report.ok("OpenCode", format!("{} at {}", info.version, info.url));
+            let dir = cfg.workspace_dir();
+            match backend.list_agents(&dir).await {
+                Ok(agents) if agents.contains(&cfg.persona.active) => {
+                    report.ok("agent", format!("{} is listed for {}", cfg.persona.active, shown(&dir)))
+                }
+                Ok(agents) => report.action(
+                    "agent",
+                    format!("{} is not listed (found: {}); restart OpenCode's service", cfg.persona.active, agents.join(", ")),
+                ),
+                Err(e) => report.action("agent", format!("{e:#}")),
+            }
+            if cfg.memory.enabled {
+                match backend.list_mcp(&dir).await {
+                    Ok(servers) => match servers.iter().find(|(name, _)| name == "jarvis_memory") {
+                        Some((_, state)) if state == "connected" => report.ok("memory tools", "jarvis_memory connected"),
+                        Some((_, state)) => report.action("memory tools", format!("jarvis_memory is {state}; check memory above")),
+                        None => report.action("memory tools", "jarvis_memory is not registered; run: jarvis-setup setup"),
+                    },
+                    Err(e) => report.action("memory tools", format!("{e:#}")),
+                }
+            }
+        }
+        Err(e) => report.action("OpenCode", format!("{e:#}; install OpenCode 2.x and run: opencode auth login")),
+    }
+}
+
+#[cfg(all(feature = "tts-sherpa", any(feature = "stt-sherpa", feature = "stt-whisper")))]
+fn speech_round_trip(cfg: &Config, models: &ModelManager, report: &mut Report) {
+    use jar_vis_lib::audio::resample;
+    use jar_vis_lib::stt::SttService;
+    use jar_vis_lib::tts::sherpa::SherpaEngine;
+    use jar_vis_lib::tts::TtsEngine;
+
+    const SENTENCE: &str = "Start a new session and check the build.";
+    let (Ok(voice), Ok(model)) = (models.voice(&cfg.tts.voice), models.stt_path(&cfg.stt.model)) else {
+        return report.action("speech", "the models are missing; see above");
+    };
+    let mut tts = SherpaEngine::default();
+    let started = std::time::Instant::now();
+    let audio = tts.load(&voice).and_then(|_| tts.synthesize(SENTENCE, 1.0));
+    let (samples, rate) = match audio {
+        Ok(a) => a,
+        Err(e) => return report.action("voice", format!("{e:#}")),
+    };
+    report.ok("voice", format!("{:.1} s of speech in {:.1} s", samples.len() as f32 / rate as f32, started.elapsed().as_secs_f32()));
+    let stt = SttService::default();
+    let started = std::time::Instant::now();
+    let text = resample::to_16k(&samples, rate).and_then(|pcm| stt.transcribe(&model, &pcm, &cfg.stt.vocabulary));
+    match text {
+        Ok(text) if text.to_lowercase().contains("session") && text.to_lowercase().contains("build") => {
+            report.ok("speech recognition", format!("\"{}\" in {:.1} s (including loading)", text.trim(), started.elapsed().as_secs_f32()))
+        }
+        Ok(text) => report.action("speech recognition", format!("heard \"{}\" instead of \"{SENTENCE}\"", text.trim())),
+        Err(e) => report.action("speech recognition", format!("{e:#}")),
+    }
+}
+
+#[cfg(not(all(feature = "tts-sherpa", any(feature = "stt-sherpa", feature = "stt-whisper"))))]
+fn speech_round_trip(_: &Config, _: &ModelManager, report: &mut Report) {
+    report.info("speech", "this build has no speech engines");
+}
+
+// ---- move-data ----------------------------------------------------------------------
+
+fn move_data(dest: &Path, report: &mut Report) {
+    let dest = absolute(dest);
+    let cfg = config::load().config;
+    if !cfg.has_data_dir() {
+        return report.action("data folder", "none is configured yet; run: jarvis-setup setup");
+    }
+    let memory_was_on = cfg.memory.enabled && memory::paths(&cfg).compose.exists();
+    // The database must be stopped before its files are copied.
+    if let Err(e) = memory::stop(&cfg) {
+        return report.action("memory", format!("could not stop it: {e:#}"));
+    }
+    let (next, stats) = match datadir::move_to(&cfg, &dest) {
+        Ok(moved) => moved,
+        Err(e) => {
+            report.action("data folder", format!("{e:#}"));
+            if memory_was_on {
+                memory_line(report, &memory::ensure_running(&cfg, config::detect_repo().as_deref(), &|_| {}));
+            }
+            return;
+        }
+    };
+    if let Err(e) = config::save(&next) {
+        return report.action("config.toml", format!("{e:#}; the copy is in {}, the old folder still in use", shown(&dest)));
+    }
+    report.fixed(
+        "data folder",
+        format!("copied {} files ({:.1} MB) to {} and switched to it", stats.files, stats.bytes as f64 / 1e6, shown(&dest)),
+    );
+    if memory_was_on {
+        memory_line(report, &memory::ensure_running(&next, config::detect_repo().as_deref(), &|_| {}));
+    }
+    match personas::sync(&next, &opencode_config_dir()) {
+        Ok(_) => report.ok("agents and skills", "updated with the new paths"),
+        Err(e) => report.action("agents and skills", format!("{e:#}")),
+    }
+    report.info(
+        "old folder",
+        format!(
+            "{} is unchanged; delete it once Jar-vis works. If Docker Desktop later reports a missing shared folder, choose \"Remove from configuration\"",
+            shown(&cfg.data_dir())
+        ),
+    );
+}

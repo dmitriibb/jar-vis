@@ -12,11 +12,15 @@ Run from `assistant/app/src-tauri`.
 | `cargo test --release --test live whisper_handles_silence -- --ignored --nocapture` | Silence is dropped, and Whisper is built optimized | Whisper base.en in `JARVIS_MODELS_DIR` |
 | `cargo test --test live voice_latency -- --ignored --nocapture` | Per installed voice: load time, time to first audio of a sentence, real-time factor (must stay below 1) | Voices in `JARVIS_MODELS_DIR` (default: the repository's `models/`) |
 | `cargo run --release --example stt_bench` | Speech-to-text bake-off: word error rate and delay after release on 30 work-style prompts spoken by the installed Piper voices; `STT_BENCH_LONG=1` adds long recordings decoded whole and split at pauses. Usage in the file header. | `JARVIS_MODELS_DIR` and `STT_BENCH` |
+| `target/release/jarvis-setup check` | The installed setup: config and folders, memory health, models, OpenCode with the `jarvis` agent and `jarvis_memory` connected, and a speech round trip with the configured voice and speech model | A finished install |
 
 `opencode_round_trip` fails when the model provider rejects opencode's credentials. Set
 `JARVIS_ALLOW_PROVIDER_ERROR=1` to check everything except the model's answer.
 
 Frontend types: `npm run check` in `assistant/app`.
+
+Install scripts: `scripts/doctor-desktop-windows.ps1` (or `scripts/doctor-desktop-macos.sh`) runs every install step in
+check-only mode, including `jarvis-setup check`. See [INSTALL.md](../INSTALL.md).
 
 Memory service, from `services/knowledge` with its development database (`docker compose up -d --wait`):
 `cargo test --locked --test memory -- --ignored --nocapture` covers keyword and meaning search, tags, corrections, the
@@ -50,6 +54,15 @@ Silicon) for every push and pull request, plus the Web, Server and Knowledge tes
 
 Run this on each OS before a release. None of it can be automated, because it depends on real windows, keys and
 audio devices.
+
+### Install
+
+- [ ] A fresh clone in a new folder: the install script ends with "Jar-vis is installed" and the smoke test passes.
+- [ ] A second run of the script prints only OK lines and finishes in about a minute.
+- [ ] The doctor script changes nothing and exits 0.
+- [ ] After `git pull` with a change under `services/knowledge`, a re-run rebuilds the memory image and memory stays up.
+- [ ] `jarvis-setup move-data <folder>` moves the data folder; notes, memories and models still work after a restart.
+- [ ] In OpenCode, in this repository, "install jarvis desktop" loads the `install-jarvis-desktop` skill and runs the script.
 
 ### Startup
 
