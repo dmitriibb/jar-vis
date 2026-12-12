@@ -5,6 +5,7 @@
 //! jarvis-setup setup [--data-dir <folder>] [--projects-dir <folder>] [--no-memory]
 //! jarvis-setup check [--no-speech]
 //! jarvis-setup move-data <new folder>
+//! jarvis-setup restore-memory [<backup file>] [--list]
 //! ```
 //!
 //! - `setup` is idempotent: data folder and config, memory (Docker), speech models,
@@ -13,6 +14,9 @@
 //!   ends with a speech round trip: synthesize a sentence, then transcribe it.
 //! - `move-data` copies the data folder, checks the copy and switches to it,
 //!   with memory stopped meanwhile. The old folder is left for you to delete.
+//! - `restore-memory` replaces memory with a backup from `<data>/db/backups` (the
+//!   newest unless one is named), after saving the current memory as a safety backup.
+//!   `--list` shows the backups.
 //!
 //! Each line starts with OK, FIXED, ACTION NEEDED or INFO, like the install
 //! scripts. The exit code is 1 when anything needs action. Quit Jar-vis before
@@ -31,7 +35,8 @@ use jar_vis_lib::{datadir, notes_sync, personas};
 const USAGE: &str = "usage:
   jarvis-setup setup [--data-dir <folder>] [--projects-dir <folder>] [--no-memory]
   jarvis-setup check [--no-speech]
-  jarvis-setup move-data <new folder>";
+  jarvis-setup move-data <new folder>
+  jarvis-setup restore-memory [<backup file>] [--list]";
 
 #[derive(Default)]
 struct Report {
@@ -78,18 +83,20 @@ struct Args {
     target: Option<PathBuf>,
     memory: bool,
     speech: bool,
+    list: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut raw = std::env::args().skip(1);
     let command = raw.next().ok_or("no command")?;
-    let mut args = Args { command, data_dir: None, projects_dir: None, target: None, memory: true, speech: true };
+    let mut args = Args { command, data_dir: None, projects_dir: None, target: None, memory: true, speech: true, list: false };
     while let Some(arg) = raw.next() {
         match arg.as_str() {
             "--data-dir" => args.data_dir = Some(raw.next().ok_or("--data-dir needs a folder")?.into()),
             "--projects-dir" => args.projects_dir = Some(raw.next().ok_or("--projects-dir needs a folder")?.into()),
             "--no-memory" => args.memory = false,
             "--no-speech" => args.speech = false,
+            "--list" => args.list = true,
             other if !other.starts_with("--") && args.target.is_none() => args.target = Some(other.into()),
             other => return Err(format!("unknown argument {other}")),
         }
@@ -117,6 +124,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         },
+        "restore-memory" => restore_memory(&args, &mut report),
         other => {
             eprintln!("unknown command {other}\n{USAGE}");
             return ExitCode::from(2);
@@ -553,4 +561,45 @@ fn move_data(dest: &Path, report: &mut Report) {
             shown(&cfg.data_dir())
         ),
     );
+}
+
+// ---- restore-memory ------------------------------------------------------------------
+
+fn restore_memory(args: &Args, report: &mut Report) {
+    let cfg = config::load().config;
+    if !cfg.memory.enabled || !cfg.has_data_dir() {
+        return report.action("memory", "memory is off; turn it on and run: jarvis-setup setup");
+    }
+    let backups = memory::backups(&cfg);
+    if args.list {
+        if backups.is_empty() {
+            report.info("backups", format!("none yet in {}", shown(&memory::paths(&cfg).backups)));
+        }
+        for file in backups.iter().rev() {
+            let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+            report.info("backup", format!("{} ({:.1} KB)", shown(file), size as f64 / 1024.0));
+        }
+        return;
+    }
+    let file = match (&args.target, backups.last()) {
+        (Some(file), _) => absolute(file),
+        (None, Some(newest)) => newest.clone(),
+        (None, None) => return report.action("backup", format!("there are no backups in {}", shown(&memory::paths(&cfg).backups))),
+    };
+    println!("\n[memory] Restoring {}", shown(&file));
+    match memory::restore(&cfg, &file) {
+        Ok(r) => {
+            report.fixed("memory", format!("restored {} facts and {} notes from {}", r.facts, r.notes, shown(&file)));
+            report.info("undo", format!("the memory from before is in {}; restore that file to undo", shown(&r.safety_backup)));
+        }
+        Err(e) => return report.action("memory", format!("{e:#}")),
+    }
+    // The backup's copy of the notes may be older than the folder.
+    if let Some(secrets) = memory::read_secrets(&cfg) {
+        match notes_sync::sync(&cfg, &secrets) {
+            Ok(Some(r)) => report.ok("notes", format!("{} indexed from {} ({} updated, {} removed)", r.indexed, shown(&cfg.notes_dir()), r.uploaded, r.removed)),
+            Ok(None) => {}
+            Err(e) => report.action("notes", format!("{e:#}; Jar-vis re-indexes them while it runs")),
+        }
+    }
 }

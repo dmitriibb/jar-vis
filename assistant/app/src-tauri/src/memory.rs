@@ -383,6 +383,98 @@ pub fn backup_if_due(config: &Config) -> Result<Option<PathBuf>> {
     Ok(Some(target))
 }
 
+/// Memory backups, oldest first.
+pub fn backups(config: &Config) -> Vec<PathBuf> {
+    backup_files(&paths(config).backups)
+}
+
+pub struct Restored {
+    /// The dump of the memory as it was just before the restore.
+    pub safety_backup: PathBuf,
+    pub facts: u64,
+    pub notes: u64,
+}
+
+/// Replace the memory database with a backup. Memory must be running. The
+/// current memory is dumped first (the safety backup), and the backup is
+/// restored into a separate database that replaces the live one only once
+/// it restored completely, so a bad file changes nothing.
+pub fn restore(config: &Config, file: &Path) -> Result<Restored> {
+    if !file.is_file() {
+        bail!("{} does not exist", file.display());
+    }
+    let bin = find_docker().ok_or_else(|| anyhow!("docker is not installed"))?;
+    if !status(config).is_running() {
+        bail!("memory is not running; start it first (jarvis-setup setup)");
+    }
+    let p = paths(config);
+    let psql = |db: &str, sql: &str| -> Result<String> {
+        let mut cmd = compose(&bin, config);
+        cmd.args(["exec", "-T", "postgres", "psql", "-U", "jarvis", "-d", db, "-v", "ON_ERROR_STOP=1", "-tA", "-c", sql]);
+        run(cmd, "the database command")
+    };
+
+    // 1. The safety backup, named so it sorts with the daily ones.
+    let safety = p.backups.join(format!("memory-{}-before-restore.dump", chrono::Local::now().format("%Y-%m-%d-%H%M%S")));
+    let mut dump = compose(&bin, config);
+    dump.args(["exec", "-T", "postgres", "pg_dump", "-U", "jarvis", "-d", "jarvis", "--format=custom"]);
+    let out = dump.output().context("could not run pg_dump")?;
+    if !out.status.success() || out.stdout.is_empty() {
+        bail!("the safety backup failed, nothing was changed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    std::fs::write(&safety, &out.stdout).with_context(|| format!("write {}", safety.display()))?;
+
+    // 2. Restore into a fresh side database; the live one is untouched.
+    psql("postgres", "DROP DATABASE IF EXISTS jarvis_restore WITH (FORCE)")?;
+    psql("postgres", "CREATE DATABASE jarvis_restore OWNER jarvis")?;
+    let mut copy = compose(&bin, config);
+    copy.arg("cp").arg(file).arg("postgres:/tmp/jarvis-restore.dump");
+    run(copy, "copying the backup into the database container")?;
+    let mut restore = compose(&bin, config);
+    restore.args([
+        "exec", "-T", "postgres", "pg_restore", "-U", "jarvis", "-d", "jarvis_restore", "--no-owner", "--exit-on-error",
+        "/tmp/jarvis-restore.dump",
+    ]);
+    let restored = run(restore, "restoring the backup");
+    let mut cleanup = compose(&bin, config);
+    cleanup.args(["exec", "-T", "postgres", "rm", "-f", "/tmp/jarvis-restore.dump"]);
+    let _ = run(cleanup, "removing the copied backup");
+    if let Err(e) = restored {
+        let _ = psql("postgres", "DROP DATABASE IF EXISTS jarvis_restore WITH (FORCE)");
+        return Err(e.context("the backup could not be restored; memory is unchanged"));
+    }
+    let count = |table: &str| psql("jarvis_restore", &format!("SELECT count(*) FROM {table}")).ok().and_then(|s| s.trim().parse().ok());
+    let facts = count("facts").unwrap_or(0);
+    // Backups from before notes search have no notes table.
+    let notes = count("note_files").unwrap_or(0);
+
+    // 3. Swap: stop the service, replace the database, start it again.
+    let mut stop = compose(&bin, config);
+    stop.args(["stop", "memory"]);
+    run(stop, "stopping the memory service")?;
+    // A rename needs the database without connections.
+    let swap = psql(
+        "postgres",
+        "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = 'jarvis' AND pid <> pg_backend_pid()",
+    )
+    .and_then(|_| psql("postgres", "ALTER DATABASE jarvis RENAME TO jarvis_before_restore"))
+        .and_then(|_| psql("postgres", "ALTER DATABASE jarvis_restore RENAME TO jarvis"));
+    if let Err(e) = swap {
+        // Put the original back if only the first rename happened.
+        let _ = psql("postgres", "ALTER DATABASE jarvis_before_restore RENAME TO jarvis");
+        let mut start = compose(&bin, config);
+        start.args(["start", "memory"]);
+        let _ = run(start, "starting the memory service");
+        return Err(e.context("switching to the restored database failed; memory is unchanged"));
+    }
+    psql("postgres", "DROP DATABASE jarvis_before_restore WITH (FORCE)")?;
+    let secrets = read_secrets(config).ok_or_else(|| anyhow!("{} is missing MEMORY_TOKEN", p.env.display()))?;
+    match up(&bin, config, &secrets, &|_| {}) {
+        Status::Running { .. } => Ok(Restored { safety_backup: safety, facts, notes }),
+        other => bail!("the backup was restored but memory did not come back: {other:?}"),
+    }
+}
+
 // ---- opencode registration ------------------------------------------------------
 
 /// `opencode.json` for opencode's global config folder: only the memory MCP

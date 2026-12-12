@@ -143,6 +143,22 @@ It stops memory, copies the folder, checks the copy (file count and size), switc
 the paths in OpenCode. The old folder is left for you to delete. On Windows, if Docker Desktop later reports a
 missing shared folder, choose "Remove from configuration".
 
+## Restore memory from a backup
+
+Jar-vis keeps a daily backup of its memory in `<data>/db/backups/` (the last seven). With memory running, from
+`assistant/app/src-tauri`:
+
+```sh
+target/release/jarvis-setup restore-memory --list           # the backups, newest first
+target/release/jarvis-setup restore-memory                  # restore the newest one
+target/release/jarvis-setup restore-memory <backup file>    # restore a chosen one
+```
+
+It first saves the current memory as `memory-<date>-before-restore.dump` in the same folder (restore that file to
+undo), restores the backup into a separate database, and switches to it only when that worked: a damaged file leaves
+memory unchanged. Memory is unavailable for a few seconds during the switch. Then the notes folder is indexed again.
+Backups from older versions are updated when the memory service starts.
+
 ## Uninstall
 
 1. Quit Jar-vis.

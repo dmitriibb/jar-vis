@@ -162,6 +162,8 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
 - [x] "Remember that …" saves a fact; a reworded question in a new session finds it; "forget …" deletes it.
 - [x] The data survives `docker compose down` in `db/`, and Desktop starts memory again within a minute.
 - [x] A backup appears in `db/backups/`.
+- [x] `jarvis-setup restore-memory <file>` restores a backup (also one from before notes search), writes a
+      `…-before-restore.dump` that undoes it, and leaves memory unchanged when the file is damaged.
 - [ ] Turning memory off in Settings stops the containers and removes `opencode.json`; turning it on restores both.
 - [ ] A line added to a note in `notes/` is found by `search_memory` within a minute while Jar-vis runs, also when
       asked in other words; after the line is deleted it is no longer found.

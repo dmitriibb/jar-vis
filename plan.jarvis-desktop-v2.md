@@ -100,6 +100,10 @@ install script waits for P7.
   answered a reworded question from a note. Found on the way: sqlx refused to start when a migration file's line
   endings changed between checkouts (CRLF on Windows); the service now accepts a checksum that matches the other line
   endings, and `.gitattributes` keeps migrations LF.
+- **Restore from backup (W3 item 8):** `jarvis-setup restore-memory [file|--list]` saves the current memory as a
+  safety dump, restores the backup into a side database and swaps it in only when that worked, then re-indexes notes.
+  Checked: a round trip leaves the data identical, a damaged file changes nothing, and a backup from before notes
+  search is migrated on start.
 - **P3 open:** check the memory on/off switch, Move to… with memory running, and the Docker-stopped fallback by hand;
   the bind-mount check on the Mac (P7).
 
