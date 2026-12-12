@@ -26,7 +26,7 @@ use jar_vis_lib::backend::AgentBackend;
 use jar_vis_lib::config::{self, Config};
 use jar_vis_lib::memory::{self, Status};
 use jar_vis_lib::models::ModelManager;
-use jar_vis_lib::{datadir, personas};
+use jar_vis_lib::{datadir, notes_sync, personas};
 
 const USAGE: &str = "usage:
   jarvis-setup setup [--data-dir <folder>] [--projects-dir <folder>] [--no-memory]
@@ -332,6 +332,26 @@ fn setup_memory(cfg: &Config, report: &mut Report) {
         None => memory::ensure_running(cfg, None, &progress),
     };
     memory_line(report, &status);
+    if !status.is_running() {
+        return;
+    }
+    // A first index of the notes folder; Jar-vis keeps it current while it runs.
+    let Some(secrets) = memory::read_secrets(cfg) else { return };
+    match notes_sync::sync(cfg, &secrets) {
+        Ok(Some(r)) => {
+            let detail = format!("{} in {} searchable through memory", r.indexed, shown(&cfg.notes_dir()));
+            if r.uploaded + r.removed > 0 {
+                report.fixed("notes", format!("{detail} ({} indexed now, {} removed)", r.uploaded, r.removed));
+            } else {
+                report.ok("notes", detail);
+            }
+            if !r.skipped.is_empty() {
+                report.info("notes", format!("left out: {}", r.skipped.join(", ")));
+            }
+        }
+        Ok(None) => report.action("notes", "the memory service is too old to index notes; re-run from a Jar-vis checkout"),
+        Err(e) => report.action("notes", format!("{e:#}")),
+    }
 }
 
 fn memory_line(report: &mut Report, status: &Status) {
@@ -381,6 +401,17 @@ fn check(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
     println!("\n[memory]");
     let status = memory::status(&cfg);
     memory_line(report, &status);
+    if let (true, Some(secrets)) = (status.is_running(), memory::read_secrets(&cfg)) {
+        match notes_sync::pending(&cfg, &secrets) {
+            Ok(Some((total, 0))) => report.ok("notes", format!("{total} indexed for memory search")),
+            // Jar-vis indexes new and changed notes within a minute while it runs.
+            Ok(Some((total, waiting))) => {
+                report.info("notes", format!("{} of {total} indexed; Jar-vis indexes the rest while it runs", total - waiting))
+            }
+            Ok(None) => report.action("notes", "the memory service is too old to index notes; re-run the installer"),
+            Err(e) => report.action("notes", format!("{e:#}")),
+        }
+    }
 
     println!("\n[models]");
     let models = ModelManager::new(cfg.models_dir());

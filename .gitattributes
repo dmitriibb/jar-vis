@@ -3,3 +3,6 @@
 *.png binary
 *.onnx binary
 *.sh text eol=lf
+# The database records a checksum of each applied migration file; keep their
+# bytes the same on every checkout (the service also accepts older CRLF copies).
+services/knowledge/migrations/*.sql text eol=lf

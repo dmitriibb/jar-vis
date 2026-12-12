@@ -119,6 +119,51 @@ impl Search {
 
 const SECTION_COLUMNS: &str = "c.id,c.document_id,c.job_id,c.ordinal,d.title,d.source_key,d.game,d.edition,c.heading,c.page,c.text";
 
+/// sqlx checks an applied migration by the SHA-384 of its file, and a Windows
+/// checkout may hold the same file with CRLF instead of LF line endings. When
+/// a stored checksum matches this migration with the other line endings, it
+/// is the same migration: record the current checksum instead of refusing to
+/// start.
+async fn accept_line_endings(pool: &PgPool, migrator: &sqlx::migrate::Migrator) -> Result<()> {
+    use sha2::Sha384;
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+        .fetch_one(pool)
+        .await?;
+    if !exists {
+        return Ok(());
+    }
+    let applied: Vec<(i64, Vec<u8>)> = sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations")
+        .fetch_all(pool)
+        .await?;
+    for migration in migrator.iter() {
+        let Some((_, stored)) = applied.iter().find(|(v, _)| *v == migration.version) else {
+            continue;
+        };
+        if stored.as_slice() == migration.checksum.as_ref() {
+            continue;
+        }
+        if line_ending_variants(&migration.sql)
+            .iter()
+            .any(|sql| Sha384::digest(sql.as_bytes()).as_slice() == stored.as_slice())
+        {
+            sqlx::query("UPDATE _sqlx_migrations SET checksum=$2 WHERE version=$1")
+                .bind(migration.version)
+                .bind(migration.checksum.as_ref())
+                .execute(pool)
+                .await?;
+            tracing::info!(version = migration.version, "Migration checksum updated after a line-ending change");
+        }
+    }
+    Ok(())
+}
+
+/// The migration text with LF and with CRLF line endings.
+fn line_ending_variants(sql: &str) -> [String; 2] {
+    let lf = sql.replace("\r\n", "\n");
+    let crlf = lf.replace('\n', "\r\n");
+    [lf, crlf]
+}
+
 impl Store {
     pub async fn connect(url: &str, root: PathBuf) -> Result<Self> {
         let pool = PgPoolOptions::new()
@@ -127,7 +172,9 @@ impl Store {
             .connect(url)
             .await
             .context("Cannot connect to knowledge database")?;
-        sqlx::migrate!()
+        let migrator = sqlx::migrate!();
+        accept_line_endings(&pool, &migrator).await?;
+        migrator
             .run(&pool)
             .await
             .context("Cannot migrate knowledge database")?;

@@ -51,6 +51,16 @@ pub fn validate(key: &str, text: &str, source: &str) -> Result<()> {
     Ok(())
 }
 
+fn check_query(query: &str, limit: i64) -> Result<&str> {
+    let query = query.trim();
+    ensure!(
+        !query.is_empty() && query.len() <= 500,
+        "query must contain 1–500 bytes"
+    );
+    ensure!((1..=20).contains(&limit), "limit must be between 1 and 20");
+    Ok(query)
+}
+
 pub fn validate_tags(tags: &[String]) -> Result<Vec<String>> {
     ensure!(tags.len() <= 10, "at most 10 tags");
     let mut out = Vec::new();
@@ -174,6 +184,17 @@ impl Store {
             .await?)
     }
 
+    /// The query's embedding as a pgvector literal, when the model is loaded.
+    async fn query_vector(&self, query: &str) -> Option<String> {
+        match self.embedder.get()?.query(query).await {
+            Ok(v) => Some(embed::literal(&v)),
+            Err(e) => {
+                tracing::warn!(%e, "searching memory by keywords only");
+                None
+            }
+        }
+    }
+
     /// Hybrid search: keyword rank and embedding similarity, fused by rank.
     pub async fn search_memory(
         &self,
@@ -181,23 +202,35 @@ impl Store {
         limit: i64,
         tag: Option<&str>,
     ) -> Result<Vec<MemoryHit>> {
-        let query = query.trim();
-        ensure!(
-            !query.is_empty() && query.len() <= 500,
-            "query must contain 1–500 bytes"
-        );
-        ensure!((1..=20).contains(&limit), "limit must be between 1 and 20");
+        let query = check_query(query, limit)?;
+        let vector = self.query_vector(query).await;
+        self.search_facts(query, vector.as_deref(), limit, tag).await
+    }
+
+    /// Facts and note entries for one query, each list ranked on its own.
+    /// Notes have no tags, so a tag filter returns facts only.
+    pub async fn search_memory_and_notes(
+        &self,
+        query: &str,
+        limit: i64,
+        tag: Option<&str>,
+    ) -> Result<(Vec<MemoryHit>, Vec<crate::notes::NoteHit>)> {
+        let query = check_query(query, limit)?;
+        let vector = self.query_vector(query).await;
+        let facts = self.search_facts(query, vector.as_deref(), limit, tag).await?;
+        let has_tag = tag.is_some_and(|t| !t.trim().is_empty());
+        let notes = if has_tag { Vec::new() } else { self.search_notes(query, vector.as_deref(), limit).await? };
+        Ok((facts, notes))
+    }
+
+    async fn search_facts(
+        &self,
+        query: &str,
+        vector: Option<&str>,
+        limit: i64,
+        tag: Option<&str>,
+    ) -> Result<Vec<MemoryHit>> {
         let tag = tag.map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty());
-        let vector = match self.embedder.get() {
-            Some(e) => match e.query(query).await {
-                Ok(v) => Some(embed::literal(&v)),
-                Err(e) => {
-                    tracing::warn!(%e, "searching memory by keywords only");
-                    None
-                }
-            },
-            None => None,
-        };
         // Any word may match ("what team owns billing" should find "Atlas owns
         // billing-service"), so the keyword query ORs the stemmed words. The
         // meaning side keeps only reasonably close facts (cosine distance).

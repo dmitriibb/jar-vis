@@ -12,6 +12,7 @@ pub mod ipc;
 pub mod launch;
 pub mod memory;
 pub mod models;
+pub mod notes_sync;
 pub mod orchestrator;
 pub mod personas;
 pub mod pets;

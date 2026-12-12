@@ -119,6 +119,20 @@ async fn load_embedder(store: Store, dir: PathBuf) {
         Ok(n) => tracing::info!(facts = n, "Embedded saved facts"),
         Err(e) => tracing::warn!(%e, "Could not embed saved facts"),
     }
+    let mut notes = 0;
+    loop {
+        match store.embed_notes(None).await {
+            Ok(0) => break,
+            Ok(n) => notes += n,
+            Err(e) => {
+                tracing::warn!(%e, "Could not embed notes");
+                break;
+            }
+        }
+    }
+    if notes > 0 {
+        tracing::info!(entries = notes, "Embedded note entries");
+    }
 }
 
 #[tokio::main]

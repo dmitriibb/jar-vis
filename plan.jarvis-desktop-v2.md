@@ -91,9 +91,17 @@ install script waits for P7.
   - Found on the way: Docker Desktop (VMM) adds every bind-mounted folder to its file sharing list and refuses to start
     when one is deleted. So only `<data>/db` is mounted, and the embedding cache (which needs symlinks) is a named
     volume. Also: `.gitattributes` keeps PDF fixtures binary on Windows checkouts.
+- **Notes in memory search (W3 item 6):** Desktop mirrors `<data>/notes` into the memory service (upload when a note's
+  hash changes, delete when it disappears, checked every minute while Jar-vis runs, first done by `jarvis-setup setup`).
+  The service splits each note into list items and paragraphs (headings kept as context), embeds them like facts, and
+  `search_memory` returns matching lines under `notes` next to the facts. A dedicated table instead of the document
+  importer: the importer is keyword-only and built for rulebooks, and its `search_knowledge` tool is not on the
+  Desktop memory endpoint. Checked: real-database tests, `jarvis-setup setup`/`check`, and a jarvis session that
+  answered a reworded question from a note. Found on the way: sqlx refused to start when a migration file's line
+  endings changed between checkouts (CRLF on Windows); the service now accepts a checksum that matches the other line
+  endings, and `.gitattributes` keeps migrations LF.
 - **P3 open:** check the memory on/off switch, Move to… with memory running, and the Docker-stopped fallback by hand;
-  notes as searchable knowledge (W3 item 6, optional); the installer builds the image (P6); the bind-mount check on the
-  Mac (P7).
+  the bind-mount check on the Mac (P7).
 
 - **P2 done on Windows:**
   - One header row: session title, mute, ⏱ (only when tasks are scheduled), 🧠, ⋯ (new session and "open in"),
@@ -336,7 +344,7 @@ Rewrite [assistant/agents/jarvis.md](assistant/agents/jarvis.md) and the generat
    - `remember(key?, text, tags?)`, `forget(key)`, `search_memory(query, limit?)`, `list_memory(tag?)`.
    - The tool descriptions repeat the memory rules from W2, so the rules hold even in sessions without the agent prompt.
    - Register the MCP server in OpenCode's global config, using the v2 format with `codemode: false` as found in the knowledge README.
-6. **Notes as searchable knowledge (optional, after the above works):**
+6. **Notes as searchable knowledge (optional, after the above works; done, see the status at the top: a notes table searched by `search_memory`, not the document importer):**
    - Index `<data>/notes/*.md` through the existing document importer, so `search_knowledge` finds notes too.
    - Re-import a note when it changes.
 7. **Desktop service management:**

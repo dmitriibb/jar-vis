@@ -86,6 +86,8 @@ pub fn router(store: Store, token: &str) -> anyhow::Result<Router> {
         .route("/v1/documents/{id}/sections", get(sections))
         .route("/v1/documents/{id}/original", get(original))
         .route("/v1/jobs/{id}", get(job))
+        .route("/v1/notes", get(notes).post(put_note))
+        .route("/v1/notes/delete", post(delete_note))
         .route("/v1/search", post(search))
         .route("/v1/sections/{id}", get(read))
         .layer(DefaultBodyLimit::max(MAX_UPLOAD + 64 * 1024))
@@ -145,7 +147,7 @@ async fn capabilities(State(app): State<App>) -> Result<Json<serde_json::Value>,
         .map_err(anyhow::Error::from)?;
     Ok(Json(
         json!({"api_version":1,"service":"jarvis-knowledge","single_owner":true,
-        "keyword_search":true,"semantic_search":false,"memory":true,"mcp":true,
+        "keyword_search":true,"semantic_search":false,"memory":true,"mcp":true,"notes":true,
         "memory_search": if app.store.embedder.get().is_some() {"hybrid"} else {"keyword"},
         "generation":false,"formats":["txt","md","pdf"],"ocr":false,"max_upload_bytes":MAX_UPLOAD}),
     ))
@@ -193,6 +195,42 @@ async fn import(
     }
     let job = app.store.enqueue(metadata, &filename, &bytes).await?;
     Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+// ---- notes folder (Jarvis Desktop) ----------------------------------------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoteUpload {
+    file: String,
+    text: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoteRef {
+    file: String,
+}
+
+async fn notes(State(app): State<App>) -> Result<Json<Vec<crate::notes::NoteFile>>, ApiError> {
+    Ok(Json(app.store.note_files().await?))
+}
+async fn put_note(
+    State(app): State<App>,
+    Json(note): Json<NoteUpload>,
+) -> Result<Json<crate::notes::NoteFile>, ApiError> {
+    crate::notes::validate_name(&note.file).map_err(bad)?;
+    if note.text.len() > crate::notes::MAX_NOTE_BYTES {
+        return Err(bad("Notes must be at most 1 MiB"));
+    }
+    Ok(Json(app.store.put_note(&note.file, &note.text).await?))
+}
+async fn delete_note(
+    State(app): State<App>,
+    Json(note): Json<NoteRef>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    crate::notes::validate_name(&note.file).map_err(bad)?;
+    let deleted = app.store.delete_note(&note.file).await?;
+    Ok(Json(json!({"deleted": deleted})))
 }
 
 async fn documents(State(app): State<App>) -> Result<Json<Vec<crate::store::Document>>, ApiError> {

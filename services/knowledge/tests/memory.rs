@@ -131,3 +131,117 @@ async fn remember_search_by_meaning_correct_and_forget() {
     admin.execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str()).await.unwrap();
     admin.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requires the development PostgreSQL container"]
+async fn migrations_applied_with_other_line_endings_are_accepted() {
+    use sha2::{Digest, Sha384};
+    if let Err(error) = dotenvy::from_path(".env") {
+        assert!(error.not_found(), "Could not load .env");
+    }
+    let admin_url = std::env::var("JARVIS_KNOWLEDGE_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("JARVIS_KNOWLEDGE_DATABASE_URL"))
+        .unwrap_or_else(|_| "postgres://jarvis:jarvis-dev-only@127.0.0.1:55432/jarvis_knowledge".into());
+    let admin = PgPoolOptions::new().max_connections(2).connect(&admin_url).await.expect("start docker compose up -d --wait first");
+    let name = format!("jarvis_test_{}", Uuid::new_v4().simple());
+    admin.execute(format!("CREATE DATABASE {name}").as_str()).await.unwrap();
+    let mut url = reqwest::Url::parse(&admin_url).unwrap();
+    url.set_path(&name);
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Store::connect(url.as_str(), temporary.path().into()).await.unwrap();
+
+    // As if migration 2 had been applied from a checkout with the other line endings.
+    let migration = sqlx::migrate!().iter().find(|m| m.version == 2).unwrap().sql.to_string();
+    let other = if migration.contains("\r\n") { migration.replace("\r\n", "\n") } else { migration.replace('\n', "\r\n") };
+    sqlx::query("UPDATE _sqlx_migrations SET checksum=$1 WHERE version=2")
+        .bind(Sha384::digest(other.as_bytes()).as_slice())
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    store.pool.close().await;
+    let again = Store::connect(url.as_str(), temporary.path().into()).await.expect("the line-ending change is accepted");
+
+    // A real change is still refused.
+    sqlx::query("UPDATE _sqlx_migrations SET checksum=$1 WHERE version=2")
+        .bind(Sha384::digest(b"something else").as_slice())
+        .execute(&again.pool)
+        .await
+        .unwrap();
+    again.pool.close().await;
+    assert!(Store::connect(url.as_str(), temporary.path().into()).await.is_err());
+
+    admin.execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str()).await.unwrap();
+    admin.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires the development PostgreSQL container and downloads the embedding model once"]
+async fn notes_are_searchable_and_follow_changes() {
+    if let Err(error) = dotenvy::from_path(".env") {
+        assert!(error.not_found(), "Could not load .env");
+    }
+    let admin_url = std::env::var("JARVIS_KNOWLEDGE_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("JARVIS_KNOWLEDGE_DATABASE_URL"))
+        .unwrap_or_else(|_| "postgres://jarvis:jarvis-dev-only@127.0.0.1:55432/jarvis_knowledge".into());
+    let admin = PgPoolOptions::new().max_connections(2).connect(&admin_url).await.expect("start docker compose up -d --wait first");
+    let name = format!("jarvis_test_{}", Uuid::new_v4().simple());
+    admin.execute(format!("CREATE DATABASE {name}").as_str()).await.unwrap();
+    let mut url = reqwest::Url::parse(&admin_url).unwrap();
+    url.set_path(&name);
+    let temporary = tempfile::tempdir().unwrap();
+    let dir = std::env::var("JARVIS_KNOWLEDGE_EMBED_DIR").map(PathBuf::from).unwrap_or_else(|_| ".data/embed".into());
+    let embedder = tokio::task::spawn_blocking(move || Embedder::load(dir)).await.unwrap().unwrap();
+    let store = Store::connect(url.as_str(), temporary.path().into()).await.unwrap();
+    store.embedder.set(embedder).ok().unwrap();
+
+    let note = "# Monday\n- 09:10 — The order-service deploys only on Thursdays.\n- 11:30 — Lunch with Priya about the roadmap.\n";
+    let stored = store.put_note("2026-12-07.md", note).await.unwrap();
+    assert_eq!(stored.entries, 2);
+    assert_eq!(store.note_files().await.unwrap()[0].hash, stored.hash);
+
+    // By meaning, next to facts; a tag filter leaves notes out.
+    let (facts, notes) = store.search_memory_and_notes("when can we release the ordering system?", 5, None).await.unwrap();
+    println!("release: {:?}", notes.iter().map(|n| (&n.text, n.score, &n.matched_by)).collect::<Vec<_>>());
+    assert!(facts.is_empty());
+    assert!(notes.first().is_some_and(|n| n.text.contains("Thursdays") && n.file == "2026-12-07.md"));
+    assert_eq!(notes[0].heading.as_deref(), Some("Monday"));
+    let (_, notes) = store.search_memory_and_notes("Priya", 5, None).await.unwrap();
+    assert!(notes.first().is_some_and(|n| n.text.contains("Priya") && n.matched_by != "meaning"));
+    let (_, notes) = store.search_memory_and_notes("Priya", 5, Some("team")).await.unwrap();
+    assert!(notes.is_empty());
+
+    // Through the API, as Desktop syncs it: a changed note replaces its entries.
+    let router = api::router(store.clone(), TOKEN).unwrap();
+    let call = |method: &str, uri: &str, body: Value| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("Authorization", format!("Bearer {TOKEN}"))
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let changed = "- 09:10 — The order-service deploys on Tuesdays now.\n";
+    let response = router.clone().oneshot(call("POST", "/v1/notes", json!({"file":"2026-12-07.md","text":changed}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let (_, notes) = store.search_memory_and_notes("order-service deploy day", 5, None).await.unwrap();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].text.contains("Tuesdays"));
+    let response = router.clone().oneshot(call("POST", "/v1/notes", json!({"file":"../escape.md","text":"x"}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = router.clone().oneshot(call("GET", "/v1/notes", Value::Null)).await.unwrap();
+    let list: Value = serde_json::from_slice(&to_bytes(response.into_body(), 100_000).await.unwrap()).unwrap();
+    assert_eq!(list[0]["file"], "2026-12-07.md");
+    assert_eq!(list[0]["entries"], 1);
+
+    // Deleting the file removes its entries.
+    let response = router.clone().oneshot(call("POST", "/v1/notes/delete", json!({"file":"2026-12-07.md"}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let (_, notes) = store.search_memory_and_notes("order-service", 5, None).await.unwrap();
+    assert!(notes.is_empty());
+    assert!(store.note_files().await.unwrap().is_empty());
+
+    store.pool.close().await;
+    admin.execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str()).await.unwrap();
+    admin.close().await;
+}

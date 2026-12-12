@@ -473,6 +473,7 @@ pub async fn supervise(app: std::sync::Arc<crate::app::App>) {
     // Starts true so memory that is off but still running (turned off while the
     // app was closed) is stopped once at startup.
     let mut was_enabled = true;
+    let (mut warned_old, mut warned_skipped) = (false, false);
     loop {
         let cfg = app.config.read().clone();
         if was_enabled && !cfg.memory.enabled {
@@ -506,6 +507,29 @@ pub async fn supervise(app: std::sync::Arc<crate::app::App>) {
             let target = crate::backend::opencode::server::opencode_config_dir().join("opencode.json");
             if opencode_config(&cfg).is_some_and(|want| std::fs::read(&target).ok() != Some(want)) {
                 app.send(crate::orchestrator::Event::ResyncPersonas);
+            }
+            // Keep the notes folder searchable through search_memory.
+            let notes = tokio::task::spawn_blocking({
+                let cfg = cfg.clone();
+                move || read_secrets(&cfg).map(|s| crate::notes_sync::sync(&cfg, &s))
+            })
+            .await;
+            match notes {
+                Ok(Some(Ok(Some(r)))) => {
+                    if r.uploaded + r.removed > 0 {
+                        tracing::info!("notes indexed: {} updated, {} removed, {} in total", r.uploaded, r.removed, r.indexed);
+                    }
+                    if !r.skipped.is_empty() && !warned_skipped {
+                        tracing::warn!("notes left out of memory search: {}", r.skipped.join(", "));
+                        warned_skipped = true;
+                    }
+                }
+                Ok(Some(Ok(None))) if !warned_old => {
+                    tracing::warn!("the memory service cannot index notes yet; re-run the installer to update it");
+                    warned_old = true;
+                }
+                Ok(Some(Err(e))) => tracing::warn!("could not index notes: {e:#}"),
+                _ => {}
             }
             let backup = tokio::task::spawn_blocking(move || backup_if_due(&cfg)).await;
             match backup {

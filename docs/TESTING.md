@@ -50,6 +50,7 @@ Silicon) for every push and pull request, plus the Web, Server and Knowledge tes
 | 2026-12-12 | Windows 11 x64 | same, after P4 | `cargo test --lib` 102 passed. `voice_latency`: Piper lessac-medium first audio 62–70 ms, real-time factor 0.03; ryan-high 287 ms, 0.15; Kokoro int8 2.8 s, 1.18 (too slow on this CPU). Physical check: speech starts while the answer streams, and Right Ctrl silences it at once. |
 | 2026-12-12 | Windows 11 x64 | same, after P5 | `cargo test --lib` 112 passed; live `speech_round_trip` (Parakeet) and `whisper_handles_silence` passed. `stt_bench`, 60 clips (lessac and ryan), word error rate and delay after release: Whisper base.en 4.5%, 870 ms; Whisper small.en 1.9%, 3205 ms; Parakeet TDT 0.6B v2 int8 2.3–3.0%, 150–200 ms; Parakeet 110M 3.8–5.5%, 52–74 ms; Moonshine base 6.0%, 98 ms; streaming Kroko 9.6%, 19 ms; streaming Zipformer and NeMo FastConformer over 20%. Long 20 s recordings with Parakeet 0.6B: decoded whole 1.6 s after release, split at pauses while held 0.27 s (0.41 s with loud room noise), error rate no worse. Physical check: live text shows while the key is held and the answer starts sooner. |
 | 2026-12-12 | Windows 11 x64 | same, after P6 | `cargo test --lib` 113 passed. `install-desktop-windows.ps1 -NoLaunch` from a fresh clone (short path): build, per-user install, setup and smoke test pass; a re-run prints only OK lines in about 40 s; the doctor exits 0. A clone under a deep folder failed the whisper.cpp build on the 260-character path limit, now checked by the script. |
+| 2026-12-12 | Windows 11 x64 | same, notes in memory search | `cargo test --lib` 116 passed; knowledge `cargo test` and clippy passed; real-database `memory` tests (facts, notes, line-ending migration check) passed. `jarvis-setup setup` indexes the notes folder; a jarvis session answered a reworded question from a note via `search_memory`; a deleted note drops out. |
 
 ## Manual checklist
 
@@ -162,6 +163,8 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
 - [x] The data survives `docker compose down` in `db/`, and Desktop starts memory again within a minute.
 - [x] A backup appears in `db/backups/`.
 - [ ] Turning memory off in Settings stops the containers and removes `opencode.json`; turning it on restores both.
+- [ ] A line added to a note in `notes/` is found by `search_memory` within a minute while Jar-vis runs, also when
+      asked in other words; after the line is deleted it is no longer found.
 - [ ] Move to… with memory running stops the database, copies it, and memory comes back from the new folder.
 - [x] With the memory containers stopped, `check` reports memory as down (not the stale "connected" from OpenCode),
       and the jarvis agent says memory is unavailable and looks in local files instead.

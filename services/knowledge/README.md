@@ -16,7 +16,13 @@ keyword rank with local-embedding similarity (reciprocal rank fusion) when
 (bge-small-en-v1.5, quantized, about 65 MB) is downloaded there once and runs
 in-process through ONNX. Without that variable, or while the model loads, memory
 search uses keywords alone, and facts saved meanwhile are embedded afterwards.
-`/v1/capabilities` reports `memory_search` as `hybrid` or `keyword`. The Desktop
+`/v1/capabilities` reports `memory_search` as `hybrid` or `keyword`, and `notes: true`.
+
+Jarvis Desktop also mirrors the user's notes folder: `GET /v1/notes` lists stored notes with the SHA-256 of
+their text, `POST /v1/notes` (`{"file", "text"}`) stores or replaces one, and `POST /v1/notes/delete`
+(`{"file"}`) removes it. Each list item or paragraph becomes an entry (with its heading as context), embedded
+like facts, and `search_memory` returns matching entries under `notes` next to the facts. File names are
+relative `.md` paths; notes are at most 1 MiB. The Desktop
 setup is [`deploy/desktop/compose.yaml`](../../deploy/desktop/compose.yaml).
 Conversation transcripts and backups have separate retention. See
 [deployment and backups](../../deploy/README.md).
@@ -114,7 +120,7 @@ cargo test --locked --test memory -- --ignored --nocapture
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-The memory test downloads the embedding model into `.data/embed` on its first run (or `JARVIS_KNOWLEDGE_EMBED_DIR`), then checks keyword-only search, paraphrase search by meaning, tags, corrections, the `/memory/mcp` tool list and forgetting.
+The memory test downloads the embedding model into `.data/embed` on its first run (or `JARVIS_KNOWLEDGE_EMBED_DIR`), then checks keyword-only search, paraphrase search by meaning, tags, corrections, the `/memory/mcp` tool list and forgetting, and that notes are found by meaning and follow changes and deletions.
 
 The real-database test creates a uniquely named test database, exercises imports/search/replacement/recovery/deletion and HTTP authentication, then drops that test database. It never resets the development corpus. The PostgreSQL account needs CREATE DATABASE permission (the dev account has it). Set `JARVIS_KNOWLEDGE_TEST_DATABASE_URL` in `.env` to choose a different test PostgreSQL instance. A failed test may leave its `jarvis_test_*` database for inspection.
 

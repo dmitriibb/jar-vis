@@ -68,13 +68,15 @@ something; the line says what) or `INFO`. The exit code is 1 when anything needs
      `~/Library/Application Support/jarvis/` on macOS) with the default hotkey, so the first-run wizard is skipped.
    - Memory: writes `compose.yaml` and a `.env` with a generated database password and token into `<data>/db/`, builds
      the `jarvis-knowledge:local` image when its sources changed, starts Postgres and the memory service, and waits
-     until they answer. The first start also downloads the 65 MB embedding model inside the container.
+     until they answer. The first start also downloads the 65 MB embedding model inside the container. Then it indexes
+     the notes folder (`<data>/notes`, Markdown files) so `search_memory` finds notes too; Jar-vis keeps that index
+     current while it runs.
    - Speech models: Parakeet TDT 0.6B for speech recognition (about 480 MB) and the Lessac voice (about 70 MB),
      checked against their checksums.
    - OpenCode: installs the personalities and skills into OpenCode's global config (`~/.config/opencode/agents` and
      `skills`) and registers the memory tools (`jarvis_memory`) in `~/.config/opencode/opencode.json`. Files Jar-vis
      did not write are never changed.
-5. **Smoke test** (`jarvis-setup check`): config and folders, memory health, the models, OpenCode reachable with the
+5. **Smoke test** (`jarvis-setup check`): config and folders, memory health and the notes index, the models, OpenCode reachable with the
    `jarvis` agent and `jarvis_memory` connected, and a speech round trip (the voice says a sentence and speech
    recognition must hear it).
 6. **Launch.** Starts Jar-vis (the pet appears on the desktop) and lists the manual steps left.
@@ -99,11 +101,12 @@ something; the line says what) or `INFO`. The exit code is 1 when anything needs
 | data folder | The folder is inside this repository or cannot be created. Pass another `-DataDir` / `--data-dir`. |
 | projects folder | Create it, or pass `-ProjectsDir` / `--projects-dir`. |
 | memory: Docker is not running | Start Docker Desktop and re-run. |
-| memory: not answering yet / the service does not answer | Wait a minute and re-run. The first start downloads the embedding model. If it persists, run `docker compose logs` in `<data>/db`. |
+| memory: memory is not answering yet / the service does not answer | Wait a minute and re-run. The first start downloads the embedding model. If it persists, run `docker compose logs` in `<data>/db`. |
 | speech recognition / voice | The download failed or the file is damaged. Check the network and re-run; a damaged file is downloaded again. |
 | agents and skills: … was not written by Jar-vis | A file of yours has the same name as one Jar-vis installs. Rename or remove yours, then re-run. |
 | agent: jarvis is not listed | Restart OpenCode's background service (`opencode service stop`, then `opencode service start`) and re-run. |
 | memory tools: jarvis_memory is … | Memory is not running; fix the memory line first. Then re-run. |
+| notes: the memory service is too old | The memory image predates notes search. Re-run the install script from an updated checkout; it rebuilds the image. |
 | microphone (Windows) | Settings → Privacy & security → Microphone: turn on "Let desktop apps access your microphone". |
 
 ## Manual steps that remain
