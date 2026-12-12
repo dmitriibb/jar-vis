@@ -1,6 +1,7 @@
 name: Release
 
-# Builds installers for Windows and macOS and attaches them to a draft GitHub Release.
+# Builds installers for Windows and macOS (Apple Silicon and Intel). A v* tag attaches them to a draft
+# GitHub Release; started by hand without a tag, it only builds (a check that releases still work).
 on:
   push:
     tags: ["v*"]
@@ -21,7 +22,9 @@ jobs:
           - os: macos-latest
             args: "--target aarch64-apple-darwin"
             rust_target: aarch64-apple-darwin
-          - os: macos-13
+          # GitHub's last Intel macOS runner (macos-13 was retired); Intel runners end around
+          # August 2027. After that, cross-compile this target on macos-latest instead.
+          - os: macos-15-intel
             args: "--target x86_64-apple-darwin"
             rust_target: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
