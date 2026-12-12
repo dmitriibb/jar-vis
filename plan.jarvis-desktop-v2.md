@@ -17,6 +17,12 @@ install script waits for P7.
   - `INSTALL.md` (steps, expected output, what to do for each `ACTION NEEDED`, upgrade, move, uninstall), the
     repository skill `.opencode/skills/install-jarvis-desktop` (OpenCode 2.5 lists skills; markdown commands in
     `.opencode/commands` are not loaded), and the AGENTS.md rule that setup changes update all of them together.
+  - Checked on Windows: a fresh clone in a new folder installs, sets up and passes the smoke test in about 25
+    minutes (`-NoLaunch`); a re-run prints only OK lines in about 40 s; the doctor changes nothing. The C++ build
+    fails past Windows' 260-character path limit, so the script asks for a checkout path of at most 70 characters.
+- **P6 open:** the "install jarvis desktop" request in an OpenCode session, the first macOS run (P7), and the P3
+  manual checks (memory switch, moving the data folder while memory runs, Docker stopped), which need Docker
+  Desktop's file-sharing prompt answered by a person.
 
 - **P5 on Windows (speech input):**
   - Bake-off with `src-tauri/examples/stt_bench.rs` (30 work-style prompts spoken by two Piper voices, 60 clips):

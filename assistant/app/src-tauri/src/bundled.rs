@@ -18,17 +18,29 @@ const EMBEDDED: &[(&str, &[u8])] = &[
     ("pets/default/pet.json", include_bytes!("../../../pets/default/pet.json")),
 ];
 
-/// Every bundled file, keyed by its path relative to `assistant/`.
+/// Every bundled file, keyed by its path relative to `assistant/`. Text files have
+/// LF line endings whatever the checkout used, so every build installs the same bytes.
 pub fn files() -> BTreeMap<String, Vec<u8>> {
     if cfg!(debug_assertions) {
         if let Some(repo) = crate::config::detect_repo() {
             let files = read_tree(&repo.join("assistant"), &["agents", "skills", "pets"]);
             if !files.is_empty() {
-                return files;
+                return lf(files);
             }
         }
     }
-    embedded()
+    lf(embedded())
+}
+
+fn lf(files: BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
+    files
+        .into_iter()
+        .map(|(rel, bytes)| {
+            let text = rel.ends_with(".md") || rel.ends_with(".json");
+            let bytes = if text { bytes.into_iter().filter(|b| *b != b'\r').collect() } else { bytes };
+            (rel, bytes)
+        })
+        .collect()
 }
 
 pub fn embedded() -> BTreeMap<String, Vec<u8>> {
@@ -65,6 +77,17 @@ pub fn read_tree(root: &Path, tops: &[&str]) -> BTreeMap<String, Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_files_have_lf_endings() {
+        let mut crlf = BTreeMap::new();
+        crlf.insert("agents/x.md".to_string(), b"a\r\nb\r\n".to_vec());
+        crlf.insert("pets/x.png".to_string(), vec![b'\r', b'\n']);
+        let out = lf(crlf);
+        assert_eq!(out["agents/x.md"], b"a\nb\n");
+        assert_eq!(out["pets/x.png"], vec![b'\r', b'\n'], "binary files are left alone");
+        assert!(files().iter().filter(|(rel, _)| rel.ends_with(".md")).all(|(_, b)| !b.contains(&b'\r')));
+    }
 
     #[test]
     fn embedded_matches_the_repository() {
