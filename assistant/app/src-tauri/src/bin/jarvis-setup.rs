@@ -6,6 +6,7 @@
 //! jarvis-setup check [--no-speech]
 //! jarvis-setup move-data <new folder>
 //! jarvis-setup restore-memory [<backup file>] [--list]
+//! jarvis-setup uninstall
 //! ```
 //!
 //! - `setup` is idempotent: data folder and config, memory (Docker), speech models,
@@ -17,6 +18,10 @@
 //! - `restore-memory` replaces memory with a backup from `<data>/db/backups` (the
 //!   newest unless one is named), after saving the current memory as a safety backup.
 //!   `--list` shows the backups.
+//! - `uninstall` undoes what `setup` did outside the data folder: a last memory
+//!   backup, the memory containers stopped and removed, and Jar-vis's files taken
+//!   out of OpenCode's global config. The data folder, the settings and the app
+//!   stay; the uninstall scripts remove the app.
 //!
 //! Each line starts with OK, FIXED, ACTION NEEDED or INFO, like the install
 //! scripts. The exit code is 1 when anything needs action. Quit Jar-vis before
@@ -36,7 +41,8 @@ const USAGE: &str = "usage:
   jarvis-setup setup [--data-dir <folder>] [--projects-dir <folder>] [--no-memory]
   jarvis-setup check [--no-speech]
   jarvis-setup move-data <new folder>
-  jarvis-setup restore-memory [<backup file>] [--list]";
+  jarvis-setup restore-memory [<backup file>] [--list]
+  jarvis-setup uninstall";
 
 #[derive(Default)]
 struct Report {
@@ -125,6 +131,7 @@ fn main() -> ExitCode {
             }
         },
         "restore-memory" => restore_memory(&args, &mut report),
+        "uninstall" => uninstall(&mut report, &runtime),
         other => {
             eprintln!("unknown command {other}\n{USAGE}");
             return ExitCode::from(2);
@@ -293,9 +300,14 @@ fn setup(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
 /// busy there. Other folders pick the change up when OpenCode next loads them.
 async fn reload_projects(cfg: &Config, report: &mut Report) {
     let dir = cfg.workspace_dir();
-    let backend = OpenCodeBackend::new(cfg.opencode.clone());
+    // Never start the service here: one started from this process would inherit its
+    // environment (such as XDG_CONFIG_HOME), and when it is not running it reads the
+    // new files once it starts anyway.
+    let mut opencode = cfg.opencode.clone();
+    opencode.autostart = false;
+    let backend = OpenCodeBackend::new(opencode);
     if backend.connect().await.is_err() {
-        return; // Not running: it reads the new files when it starts.
+        return;
     }
     match backend.busy_dirs().await {
         Ok(busy) if busy.iter().any(|d| same_dir(d, &dir)) => {
@@ -602,4 +614,58 @@ fn restore_memory(args: &Args, report: &mut Report) {
             Err(e) => report.action("notes", format!("{e:#}; Jar-vis re-indexes them while it runs")),
         }
     }
+}
+
+fn uninstall(report: &mut Report, runtime: &tokio::runtime::Runtime) {
+    let cfg = config::load().config;
+
+    println!("\n[memory] A last backup, then stop and remove the containers");
+    if cfg.has_data_dir() && memory::paths(&cfg).compose.exists() {
+        let db = memory::paths(&cfg).db;
+        if memory::status(&cfg).is_running() {
+            match memory::backup_now(&cfg, "before-uninstall") {
+                Ok(file) => report.ok("memory backup", shown(&file)),
+                Err(e) => report.info("memory backup", format!("could not save one: {e:#}; the database itself stays in {}", shown(&db))),
+            }
+        }
+        if let Some(why) = memory::docker_down() {
+            // The containers restart with Docker unless they are removed.
+            report.action("memory", format!("{why}; start Docker Desktop and re-run, or its containers start again with Docker"));
+        } else if !memory::has_containers(&cfg) {
+            report.ok("memory", format!("no containers; the database stays in {}", shown(&db)));
+        } else {
+            match memory::stop(&cfg) {
+                Ok(()) => report.fixed("memory", format!("containers removed; the database stays in {}", shown(&db))),
+                Err(e) => report.action("memory", format!("{e:#}; run `docker compose down` in {}", shown(&db))),
+            }
+        }
+    } else {
+        report.ok("memory", "was never set up");
+    }
+
+    println!("\n[opencode] Jar-vis's agents, skills and memory tools in OpenCode's global config");
+    let target = opencode_config_dir();
+    match personas::unsync(&target) {
+        Ok(r) => {
+            if r.removed > 0 {
+                report.fixed("OpenCode", format!("removed {} files from {}", r.removed, shown(&target)));
+                runtime.block_on(reload_projects(&cfg, report));
+            } else {
+                report.ok("OpenCode", format!("no Jar-vis files in {}", shown(&target)));
+            }
+            for file in r.kept {
+                report.info("kept", format!("{} was edited after Jar-vis wrote it; delete it if you no longer want it", shown(&file)));
+            }
+        }
+        Err(e) => report.action("OpenCode", format!("{e:#}")),
+    }
+
+    println!("\n[kept] Left for you to keep or delete");
+    if cfg.has_data_dir() {
+        report.info("data folder", format!("{} (notes, memory and its backups, models)", shown(&cfg.data_dir())));
+    }
+    if let Some(dir) = config::config_path().parent() {
+        report.info("settings", shown(dir));
+    }
+    report.info("Docker", "to free the space: docker image rm jarvis-knowledge:local pgvector/pgvector:pg17; docker volume rm jarvis-memory_embed-cache");
 }

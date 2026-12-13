@@ -104,6 +104,9 @@ install script waits for P7.
   safety dump, restores the backup into a side database and swaps it in only when that worked, then re-indexes notes.
   Checked: a round trip leaves the data identical, a damaged file changes nothing, and a backup from before notes
   search is migrated on start.
+- **Uninstall:** `scripts/uninstall-desktop-{windows.ps1,macos.sh}` quit the app, run `jarvis-setup uninstall` (a
+  last memory backup, the containers removed, Jar-vis's unchanged files taken out of OpenCode's config) and remove
+  the app; the data folder and settings stay. Checked on Windows, including a re-run and a reinstall afterwards.
 - **P3 open:** check the memory on/off switch, Move to… with memory running, and the Docker-stopped fallback by hand;
   the bind-mount check on the Mac (P7).
 

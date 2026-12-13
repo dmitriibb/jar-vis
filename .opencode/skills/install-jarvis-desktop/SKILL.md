@@ -1,6 +1,6 @@
 ---
 name: install-jarvis-desktop
-description: Install, upgrade, check or repair Jarvis Desktop (Jar-vis) on this computer from this repository. Use when the user asks to install, set up, update, upgrade, reinstall, check or troubleshoot Jarvis Desktop.
+description: Install, upgrade, check, repair or uninstall Jarvis Desktop (Jar-vis) on this computer from this repository. Use when the user asks to install, set up, update, upgrade, reinstall, check, troubleshoot or uninstall Jarvis Desktop.
 ---
 
 # Install Jarvis Desktop
@@ -17,3 +17,5 @@ Follow `INSTALL.md` at the repository root exactly. It is the source of truth; t
 4. Report each step's result lines. For every `ACTION NEEDED` line, do what `INSTALL.md` says for it. When it needs the user (an installer that needs admin rights, a sign-in, a permission dialog, Docker Desktop's file-sharing prompt), tell them exactly what to click or run, wait for them, then re-run the script.
 5. Never edit the data folder's `db/` files or OpenCode's `opencode.json` by hand, and never print `db/.env` or `opencode.json`: they hold secrets.
 6. Finish with the smoke test result (step 5) and the manual steps that are left.
+
+To uninstall, run `scripts/uninstall-desktop-windows.ps1` or `scripts/uninstall-desktop-macos.sh` as described under "Uninstall" in `INSTALL.md`, and report its lines. It keeps the data folder and settings; delete them only when the user asks for that in so many words.

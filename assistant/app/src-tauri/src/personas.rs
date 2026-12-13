@@ -369,25 +369,13 @@ pub fn sync(config: &Config, target: &Path) -> Result<SyncReport> {
         if wanted.contains_key(rel) {
             continue;
         }
-        let path = target.join(rel);
-        match std::fs::read(&path) {
-            Ok(bytes) if sha256(&bytes) == *written => {
-                std::fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))?;
-                report.changed = true;
-                // Remove the folders it leaves empty, up to the target.
-                let mut dir = path.parent();
-                while let Some(d) = dir {
-                    if d == target || std::fs::remove_dir(d).is_err() {
-                        break;
-                    }
-                    dir = d.parent();
-                }
-            }
-            Ok(_) => report.warnings.push(format!(
+        match remove_owned(target, rel, written)? {
+            Removal::Removed => report.changed = true,
+            Removal::Edited(path) => report.warnings.push(format!(
                 "{} is no longer used by Jar-vis but was edited, so it was left in place",
                 path.display()
             )),
-            Err(_) => {}
+            Removal::Missing => {}
         }
     }
 
@@ -395,6 +383,57 @@ pub fn sync(config: &Config, target: &Path) -> Result<SyncReport> {
         std::fs::create_dir_all(target)?;
         crate::config::write_atomic(&manifest_path, serde_json::to_string_pretty(&new)?.as_bytes())?;
     }
+    Ok(report)
+}
+
+enum Removal {
+    Removed,
+    /// Changed since Jar-vis wrote it, so it was left in place.
+    Edited(PathBuf),
+    Missing,
+}
+
+/// Remove a file Jar-vis wrote into `target` if it is unchanged, with the folders it leaves empty.
+fn remove_owned(target: &Path, rel: &str, written: &str) -> Result<Removal> {
+    let path = target.join(rel);
+    let Ok(bytes) = std::fs::read(&path) else { return Ok(Removal::Missing) };
+    if sha256(&bytes) != written {
+        return Ok(Removal::Edited(path));
+    }
+    std::fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))?;
+    let mut dir = path.parent();
+    while let Some(d) = dir {
+        if d == target || std::fs::remove_dir(d).is_err() {
+            break;
+        }
+        dir = d.parent();
+    }
+    Ok(Removal::Removed)
+}
+
+#[derive(Debug, Default)]
+pub struct UnsyncReport {
+    pub removed: usize,
+    /// Files Jar-vis wrote that were edited since; they now belong to the user.
+    pub kept: Vec<PathBuf>,
+}
+
+/// Uninstall: remove everything `sync` wrote into `target` that is unchanged, and the
+/// manifest. Edited files stay, and so does everything Jar-vis did not write.
+pub fn unsync(target: &Path) -> Result<UnsyncReport> {
+    let manifest_path = target.join(MANIFEST);
+    let Ok(text) = std::fs::read_to_string(&manifest_path) else { return Ok(UnsyncReport::default()) };
+    let manifest: Manifest =
+        serde_json::from_str(&text).with_context(|| format!("read {}", manifest_path.display()))?;
+    let mut report = UnsyncReport::default();
+    for (rel, written) in &manifest.files {
+        match remove_owned(target, rel, written)? {
+            Removal::Removed => report.removed += 1,
+            Removal::Edited(path) => report.kept.push(path),
+            Removal::Missing => {}
+        }
+    }
+    std::fs::remove_file(&manifest_path).with_context(|| format!("remove {}", manifest_path.display()))?;
     Ok(report)
 }
 
@@ -578,6 +617,30 @@ mod tests {
         assert!(sync(&config, &target).unwrap().changed);
         assert!(!target.join("skills/mine").exists());
         assert!(target.join("agents/theirs.md").is_file());
+
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn unsync_removes_only_unchanged_files_it_wrote() {
+        let data = temp("unsync-data");
+        let target = temp("unsync-target");
+        let config = config_with_data(&data);
+        ensure_data_dir(&data).unwrap();
+        sync(&config, &target).unwrap();
+        std::fs::write(target.join("agents/theirs.md"), "their agent").unwrap();
+        std::fs::write(target.join("agents/jarvis.md"), "hand edited").unwrap();
+
+        let report = unsync(&target).unwrap();
+        assert!(report.removed > 0);
+        assert_eq!(report.kept, vec![target.join("agents/jarvis.md")]);
+        assert!(!target.join(MANIFEST).exists());
+        assert!(!target.join("skills").exists(), "emptied skill folders are removed");
+        assert!(target.join("agents/theirs.md").is_file());
+        assert_eq!(std::fs::read_to_string(target.join("agents/jarvis.md")).unwrap(), "hand edited");
+        // Nothing left to do the second time.
+        assert_eq!(unsync(&target).unwrap().removed, 0);
 
         let _ = std::fs::remove_dir_all(&data);
         let _ = std::fs::remove_dir_all(&target);

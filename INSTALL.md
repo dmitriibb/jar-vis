@@ -161,16 +161,35 @@ Backups from older versions are updated when the memory service starts.
 
 ## Uninstall
 
-1. Quit Jar-vis.
-2. Stop memory: `docker compose down` in `<data>/db` (add `-v` to also remove the embedding cache volume).
-3. Remove the app:
-   - Windows: Settings → Apps → Jar-vis → Uninstall.
-   - macOS: delete `/Applications/Jar-vis.app`.
-4. Remove Jar-vis's files from OpenCode: the files listed in `~/.config/opencode/jarvis-managed.json`, then that file.
-5. Keep or delete:
-   - the data folder (notes, memories, backups in `db/backups/`, models);
-   - the settings folder (`%APPDATA%\jarvis` or `~/Library/Application Support/jarvis`).
-6. Optional: `docker image rm jarvis-knowledge:local`.
+Run the uninstall script from the repository root:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\uninstall-desktop-windows.ps1
+```
+
+```sh
+bash scripts/uninstall-desktop-macos.sh
+```
+
+It prints the same `OK` / `FIXED` / `ACTION NEEDED` / `INFO` lines as the installer, and can be re-run:
+
+1. Quits Jar-vis.
+2. Runs `jarvis-setup uninstall`:
+   - saves a last memory backup (`db/backups/memory-<date>-before-uninstall.dump`);
+   - stops and removes the memory containers. Docker must be running (otherwise `ACTION NEEDED`: start Docker
+     Desktop and re-run), because the containers would start again with it;
+   - removes the files Jar-vis wrote into OpenCode's global config (listed in `~/.config/opencode/jarvis-managed.json`),
+     then that list. Files you edited after Jar-vis wrote them stay, each named on an `INFO kept` line.
+3. Removes the app: Windows runs its uninstaller in `%LOCALAPPDATA%\Jar-vis`; macOS deletes `/Applications/Jar-vis.app`.
+
+What stays, listed at the end so you can keep or delete it:
+
+- the data folder (notes, the memory database and its backups, models);
+- the settings folder (`%APPDATA%\jarvis` or `~/Library/Application Support/jarvis`);
+- the Docker images and the embedding cache: `docker image rm jarvis-knowledge:local pgvector/pgvector:pg17` and
+  `docker volume rm jarvis-memory_embed-cache` free that space.
+
+Running the installer again later picks up the kept data folder and settings.
 
 ## For maintainers
 

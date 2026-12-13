@@ -165,6 +165,10 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
 - [x] A backup appears in `db/backups/`.
 - [x] `jarvis-setup restore-memory <file>` restores a backup (also one from before notes search), writes a
       `…-before-restore.dump` that undoes it, and leaves memory unchanged when the file is damaged.
+- [x] `scripts/uninstall-desktop-windows.ps1` saves a `…-before-uninstall.dump`, removes the memory containers, the
+      Jar-vis files in OpenCode's config (leaving the user's own) and the app, and keeps the data folder and settings;
+      a re-run prints only OK lines; the installer then brings everything back. With Docker stopped, it asks to
+      start Docker instead of leaving containers that would restart.
 - [ ] Turning memory off in Settings stops the containers and removes `opencode.json`; turning it on restores both.
 - [ ] A line added to a note in `notes/` is found by `search_memory` within a minute while Jar-vis runs, also when
       asked in other words; after the line is deleted it is no longer found.

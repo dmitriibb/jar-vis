@@ -333,6 +333,22 @@ fn up(bin: &Path, config: &Config, secrets: &Secrets, on_progress: &dyn Fn(Statu
     Status::Error { detail: "the memory containers started but the service does not answer; see `docker compose logs` in the db folder".into() }
 }
 
+/// Why the memory containers cannot be stopped now, if they cannot: Docker is
+/// installed but its engine is not running. Without Docker there is nothing to stop.
+pub fn docker_down() -> Option<String> {
+    let bin = find_docker()?;
+    engine_running(&bin).err().map(|detail| format!("Docker is not running ({detail})"))
+}
+
+/// True when the memory containers exist, running or not (or Docker cannot tell).
+pub fn has_containers(config: &Config) -> bool {
+    let Some(bin) = find_docker() else { return false };
+    let mut ps = compose(&bin, config);
+    ps.args(["ps", "--all", "--quiet"]);
+    // When listing fails, assume they exist, so the caller tries to stop them and reports why not.
+    run(ps, "listing the memory containers").map_or(true, |out| !out.trim().is_empty())
+}
+
 /// Stop the containers (before the data folder moves). Data stays on disk.
 pub fn stop(config: &Config) -> Result<()> {
     let p = paths(config);
@@ -367,20 +383,35 @@ pub fn backup_if_due(config: &Config) -> Result<Option<PathBuf>> {
         return Ok(None);
     }
     let bin = find_docker().ok_or_else(|| anyhow!("docker is not installed"))?;
-    let name = format!("memory-{}.dump", chrono::Local::now().format("%Y-%m-%d-%H%M"));
-    let target = p.backups.join(&name);
-    let mut cmd = compose(&bin, config);
-    cmd.args(["exec", "-T", "postgres", "pg_dump", "-U", "jarvis", "-d", "jarvis", "--format=custom"]);
-    let out = cmd.output().context("could not run pg_dump")?;
-    if !out.status.success() || out.stdout.is_empty() {
-        bail!("pg_dump failed: {}", String::from_utf8_lossy(&out.stderr).trim());
-    }
-    std::fs::write(&target, &out.stdout).with_context(|| format!("write {}", target.display()))?;
+    let target = p.backups.join(format!("memory-{}.dump", chrono::Local::now().format("%Y-%m-%d-%H%M")));
+    dump(&bin, config, &target)?;
     let files = backup_files(&p.backups);
     for old in files.iter().take(files.len().saturating_sub(KEEP_BACKUPS)) {
         let _ = std::fs::remove_file(old);
     }
     Ok(Some(target))
+}
+
+/// `pg_dump` the memory database into `target`.
+fn dump(bin: &Path, config: &Config, target: &Path) -> Result<()> {
+    let mut cmd = compose(bin, config);
+    cmd.args(["exec", "-T", "postgres", "pg_dump", "-U", "jarvis", "-d", "jarvis", "--format=custom"]);
+    let out = cmd.output().context("could not run pg_dump")?;
+    if !out.status.success() || out.stdout.is_empty() {
+        bail!("pg_dump failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    std::fs::write(target, &out.stdout).with_context(|| format!("write {}", target.display()))
+}
+
+/// A backup now, named `memory-<date-time>-<why>.dump` so it sorts with the daily ones.
+/// Memory must be running.
+pub fn backup_now(config: &Config, why: &str) -> Result<PathBuf> {
+    let bin = find_docker().ok_or_else(|| anyhow!("docker is not installed"))?;
+    let p = paths(config);
+    std::fs::create_dir_all(&p.backups)?;
+    let target = p.backups.join(format!("memory-{}-{why}.dump", chrono::Local::now().format("%Y-%m-%d-%H%M%S")));
+    dump(&bin, config, &target)?;
+    Ok(target)
 }
 
 /// Memory backups, oldest first.
@@ -414,15 +445,8 @@ pub fn restore(config: &Config, file: &Path) -> Result<Restored> {
         run(cmd, "the database command")
     };
 
-    // 1. The safety backup, named so it sorts with the daily ones.
-    let safety = p.backups.join(format!("memory-{}-before-restore.dump", chrono::Local::now().format("%Y-%m-%d-%H%M%S")));
-    let mut dump = compose(&bin, config);
-    dump.args(["exec", "-T", "postgres", "pg_dump", "-U", "jarvis", "-d", "jarvis", "--format=custom"]);
-    let out = dump.output().context("could not run pg_dump")?;
-    if !out.status.success() || out.stdout.is_empty() {
-        bail!("the safety backup failed, nothing was changed: {}", String::from_utf8_lossy(&out.stderr).trim());
-    }
-    std::fs::write(&safety, &out.stdout).with_context(|| format!("write {}", safety.display()))?;
+    // 1. The safety backup.
+    let safety = backup_now(config, "before-restore").context("the safety backup failed, nothing was changed")?;
 
     // 2. Restore into a fresh side database; the live one is untouched.
     psql("postgres", "DROP DATABASE IF EXISTS jarvis_restore WITH (FORCE)")?;
