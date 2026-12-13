@@ -1,6 +1,6 @@
 # Jarvis manages OpenCode work sessions
 
-Date: 2026-12-13. Status: S0–S4 done on Windows (open: S0's live OpenChamber check after an OpenChamber restart; S2–S4 checks in the installed app after the next reinstall); S5 next.
+Date: 2026-12-13. Status: S0–S4 done and installed on Windows (2026-12-13: install and smoke test all OK, `jarvis_work connected`, the 7 older Jarvis chats marked and prefixed). Open: S0's live OpenChamber check after an OpenChamber restart; S5, the voice checks by the user; S6 docs.
 
 ## 1. Goal
 
