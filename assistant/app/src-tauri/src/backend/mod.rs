@@ -148,6 +148,17 @@ pub struct TranscriptItem {
     pub time: i64,
 }
 
+/// The latest turn of a session: who started it and what the agent answered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TurnInfo {
+    /// The Jarvis chat that sent the turn's message, when Jarvis sent it.
+    pub from: Option<String>,
+    /// The agent's last text in the turn.
+    pub reply: Option<String>,
+    /// The agent's error, when the turn failed.
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SessionOpts {
     /// Agent the new session starts with. None keeps the backend's default.
@@ -220,6 +231,10 @@ pub trait AgentBackend: Send + Sync {
     async fn default_model(&self, dir: &Path) -> Result<Option<ModelRef>>;
     async fn set_model(&self, s: &SessionRef, model: &ModelRef) -> Result<()>;
     async fn send_prompt(&self, s: &SessionRef, text: &str) -> Result<()>;
+    /// Send with message metadata the model does not see; `delivery` is `queue` or `steer`.
+    async fn send_prompt_with(&self, s: &SessionRef, text: &str, metadata: Option<&Value>, delivery: Option<&str>) -> Result<()>;
+    /// Who started the session's latest turn, and its answer.
+    async fn turn_info(&self, id: &str) -> Result<TurnInfo>;
     async fn abort(&self, s: &SessionRef) -> Result<()>;
     async fn is_busy(&self, s: &SessionRef) -> Result<bool>;
     async fn last_assistant_text(&self, s: &SessionRef) -> Result<String>;

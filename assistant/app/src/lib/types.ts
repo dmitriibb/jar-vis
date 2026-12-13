@@ -34,6 +34,8 @@ export interface Exchange {
   pending: boolean;
   /** The prompt came from the scheduler. */
   scheduled: boolean;
+  /** The prompt is a work update Jar-vis sent about a managed session. */
+  workUpdate: boolean;
   error: string | null;
   time: number;
 }
@@ -59,6 +61,9 @@ export interface Snapshot {
   queued: number;
   /** Scheduled prompts of every session, soonest first. */
   tasks: ScheduledTask[];
+  /** Notifications about managed work sessions, newest first. */
+  notifications: WorkNotification[];
+  unread: number;
   personality: string;
   /** `provider/id` of the model the next turn runs on. */
   model: string | null;
@@ -71,6 +76,22 @@ export interface Snapshot {
   petMicButton: boolean;
   streamText: boolean;
   wizardDone: boolean;
+}
+
+export interface WorkNotification {
+  id: number;
+  kind: "finished" | "failed" | "permission";
+  /** The work session it is about. */
+  session: string;
+  sessionTitle: string;
+  /** The Jarvis chat that manages the session. */
+  chat: string;
+  text: string;
+  /** Jarvis's short summary, once it answered the work update. */
+  summary: string | null;
+  request: string | null;
+  time: number;
+  read: boolean;
 }
 
 export interface ScheduledTask {

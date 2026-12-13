@@ -283,6 +283,38 @@ fn model_key(session: &Value) -> Option<String> {
     Some(format!("{}/{}", m.get("providerID")?.as_str()?, m.get("id")?.as_str()?))
 }
 
+/// Starts every work update, so Jarvis and the panel can tell it from the user's words.
+pub const UPDATE_PREFIX: &str = "Work update:";
+const MAX_UPDATE_REPLY_CHARS: usize = 4000;
+
+/// The message Jar-vis sends a Jarvis chat when a session it manages finished or failed. Its first line is what
+/// the panel shows.
+pub fn update_text(id: &str, title: &str, folder: &str, turn: &crate::backend::TurnInfo, error: Option<&str>) -> String {
+    let what = match error {
+        Some(_) => "failed",
+        None => "finished",
+    };
+    let mut text = format!("{UPDATE_PREFIX} \"{title}\" in {folder} {what}.\n\nSession id: {id}.");
+    if let Some(error) = error {
+        text.push_str(&format!("\nError: {}", cut(error, 500)));
+    }
+    match turn.reply.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        Some(reply) => text.push_str(&format!("\nIts last reply:\n\n{}", cut(reply, MAX_UPDATE_REPLY_CHARS))),
+        None => text.push_str("\nIt gave no text reply."),
+    }
+    text.push_str(
+        "\n\nTell the user in one or two sentences what happened. If your plan has a next step that waited for this, \
+         do it now. If the excerpt is not enough, read the session first.",
+    );
+    text
+}
+
+/// The panel's line for a work update: its first line.
+pub fn update_headline(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    text.starts_with(UPDATE_PREFIX).then(|| text.lines().next().unwrap_or(text).trim())
+}
+
 // ---- the tools ----------------------------------------------------------------
 
 /// Arguments of `list_sessions`.
@@ -621,6 +653,17 @@ mod tests {
         assert_eq!(match_model(&models, "opus", Some("anthropic")).unwrap().key, "anthropic/claude-opus-5-5");
         assert!(match_model(&models, "gemini", None).is_err());
         assert!(match_model(&models, "  ", None).is_err());
+    }
+
+    #[test]
+    fn work_update_text() {
+        let turn = crate::backend::TurnInfo { from: Some("ses_chat".into()), reply: Some("Saved docs.md.".into()), error: None };
+        let ok = update_text("ses_w", "read the docs", "bug-123", &turn, None);
+        assert_eq!(update_headline(&ok), Some("Work update: \"read the docs\" in bug-123 finished."));
+        assert!(ok.contains("Session id: ses_w.") && ok.contains("Saved docs.md.") && ok.contains("next step"));
+        let failed = update_text("ses_w", "fix", "bug-123", &crate::backend::TurnInfo::default(), Some("rate limited"));
+        assert!(failed.contains("fix\" in bug-123 failed.") && failed.contains("Error: rate limited") && failed.contains("no text reply"));
+        assert_eq!(update_headline("what is two plus two"), None);
     }
 
     #[test]

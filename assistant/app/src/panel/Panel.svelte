@@ -20,6 +20,7 @@
   let sessionsOpen = $state(false);
   let sessionsError = $state("");
   let tasksOpen = $state(false);
+  let bellOpen = $state(false);
   // Ticks so "in 12 min" stays current while the task list is open.
   let now = $state(Date.now());
   let agents = $state<string[]>([]);
@@ -69,6 +70,7 @@
     if (except !== "brain") brainOpen = false;
     if (except !== "sessions") sessionsOpen = false;
     if (except !== "tasks") tasksOpen = false;
+    if (except !== "bell") bellOpen = false;
   }
 
   async function loadSessions() {
@@ -92,6 +94,19 @@
     closeMenus();
     if (id !== snap?.session?.id) api.attach(id, directory);
   }
+
+  function toggleBell() {
+    closeMenus("bell");
+    bellOpen = !bellOpen;
+    now = Date.now();
+  }
+
+  function openNotification(id: number) {
+    closeMenus();
+    api.openNotification(id);
+  }
+
+  const kindLabel = { finished: "finished", failed: "failed", permission: "needs your permission" } as const;
 
   function toggleTasks() {
     closeMenus("tasks");
@@ -335,6 +350,35 @@
         {/if}
       </div>
     {/if}
+    <div class="menu">
+      <button
+        class="ghost bell"
+        class:has-unread={(snap?.unread ?? 0) > 0}
+        title={(snap?.unread ?? 0) > 0 ? `${snap?.unread} new about your work sessions` : "Notifications about your work sessions"}
+        onclick={toggleBell}
+      >
+        🔔{#if (snap?.unread ?? 0) > 0}<span class="count">{snap?.unread}</span>{/if}
+      </button>
+      {#if bellOpen}
+        <div class="dropdown tasks bell-list">
+          {#if !snap?.notifications.length}
+            <p class="hint">Nothing yet. When a session Jarvis manages finishes, fails or needs your permission, it shows here.</p>
+          {:else}
+            <div class="bell-actions">
+              <button class="link" disabled={!snap?.unread} onclick={() => api.notificationsRead()}>Mark all read</button>
+              <button class="link" onclick={() => (api.clearNotifications(), closeMenus())}>Clear</button>
+            </div>
+          {/if}
+          {#each snap?.notifications ?? [] as n (n.id)}
+            <button class="note" class:unread={!n.read} class:needs-you={n.kind !== "finished"} onclick={() => openNotification(n.id)}>
+              <span class="row-title">{n.sessionTitle} <span class="kind">{kindLabel[n.kind]}</span></span>
+              {#if n.summary}<span class="note-text">{n.summary}</span>{:else if n.kind !== "finished"}<span class="note-text">{n.text}</span>{/if}
+              <span class="row-sub">{ago(n.time)}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
     <button class="ghost brain" class:open={brainOpen} title={"Agent, model and thinking: " + brainSummary} disabled={!snap?.backend} onclick={toggleBrain}>🧠</button>
     <div class="menu">
       <button class="ghost" title="More" onclick={() => (closeMenus("menu"), (menuOpen = !menuOpen))}>⋯</button>
@@ -425,7 +469,8 @@
           <p class="you">
             <span class="t">{time(e.time)}</span>
             {#if e.scheduled}<span class="sched" title="Sent by the scheduler">⏱ scheduled</span>{/if}
-            {e.transcript}
+            {#if e.workUpdate}<span class="sched" title="Sent by Jar-vis when a session Jarvis manages finished">⚙ work update</span>{/if}
+            {e.workUpdate ? e.transcript.replace(/^Work update:\s*/, "") : e.transcript}
           </p>
         {/if}
         {#if e.pending}
@@ -674,6 +719,79 @@
   }
   .tasks-btn {
     font-size: 12px;
+  }
+  /* The bell sits mid-header; its list spans the panel instead of hanging off the left edge. */
+  .dropdown.bell-list {
+    position: fixed;
+    top: 40px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-height: 330px;
+  }
+  .bell {
+    position: relative;
+    font-size: 12px;
+    opacity: 0.6;
+  }
+  .bell.has-unread {
+    opacity: 1;
+  }
+  .bell .count {
+    position: absolute;
+    top: -3px;
+    right: -4px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: 7px;
+    background: #dc2626;
+    color: #fff;
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 14px;
+    text-align: center;
+  }
+  .bell-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .dropdown .bell-actions button.link {
+    width: auto;
+    padding: 0;
+    font-size: 10.5px;
+    color: var(--muted);
+    text-decoration: underline;
+  }
+  .dropdown button.note {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    border-bottom: 1px solid var(--border);
+    border-left: 2px solid transparent;
+  }
+  .dropdown button.note.unread {
+    border-left-color: var(--accent);
+  }
+  .dropdown button.note.unread.needs-you {
+    border-left-color: #f59e0b;
+  }
+  .note .kind {
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .note.needs-you .kind {
+    color: #f59e0b;
+  }
+  .note-text {
+    font-size: 11px;
+    color: var(--text);
+    white-space: normal;
+    text-align: left;
   }
   .brain.open {
     background: var(--bg);

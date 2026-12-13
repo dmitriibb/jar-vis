@@ -253,6 +253,22 @@ pub fn reply_permission(app: Shared, id: String, reply: PermissionReply) {
     app.send(Event::ReplyPermission { id, reply });
 }
 
+/// Mark notifications read; no ids marks all.
+#[tauri::command]
+pub fn notifications_read(app: Shared, ids: Option<Vec<u64>>) {
+    app.send(Event::NotificationsRead(ids));
+}
+
+#[tauri::command]
+pub fn open_notification(app: Shared, id: u64) {
+    app.send(Event::OpenNotification(id));
+}
+
+#[tauri::command]
+pub fn clear_notifications(app: Shared) {
+    app.send(Event::ClearNotifications);
+}
+
 #[tauri::command]
 pub fn cancel_task(app: Shared, id: String) {
     app.send(Event::CancelTask(id));

@@ -44,6 +44,10 @@ export const api = {
   replyPermission: (id: string, reply: PermissionReply) => invoke<void>("reply_permission", { id, reply }),
   replayLast: () => invoke<void>("replay_last"),
   cancelTask: (id: string) => invoke<void>("cancel_task", { id }),
+  /** Mark notifications read; no ids marks all. */
+  notificationsRead: (ids: number[] | null = null) => invoke<void>("notifications_read", { ids }),
+  openNotification: (id: number) => invoke<void>("open_notification", { id }),
+  clearNotifications: () => invoke<void>("clear_notifications"),
 
   listProjects: () => invoke<ProjectRef[]>("list_projects"),
   listSessions: (projectId: string | null, directory: string | null = null) =>

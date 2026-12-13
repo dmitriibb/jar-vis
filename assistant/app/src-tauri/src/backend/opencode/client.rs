@@ -466,6 +466,31 @@ pub fn last_assistant_text(messages: &[Value]) -> Result<String> {
     }
 }
 
+/// `messages` is newest first. The latest turn: the newest user message, the agent's newest text after it, and
+/// the agent's error if it failed.
+pub fn turn_info(messages: &[Value]) -> crate::backend::TurnInfo {
+    let mut info = crate::backend::TurnInfo::default();
+    for message in messages {
+        match message.get("type").and_then(Value::as_str) {
+            Some("user") => {
+                info.from = message.pointer("/metadata/jarvis/from").and_then(Value::as_str).map(str::to_string);
+                break;
+            }
+            Some("assistant") => {
+                let text = assistant_text(message);
+                if info.reply.is_none() && !text.is_empty() {
+                    info.reply = Some(text);
+                }
+                if info.error.is_none() {
+                    info.error = message.pointer("/error/message").and_then(Value::as_str).map(str::to_string);
+                }
+            }
+            _ => {}
+        }
+    }
+    info
+}
+
 /// Only visible agents that can lead a session belong in the selector.
 fn primary_agents(agents: &[Value]) -> Vec<String> {
     agents.iter().filter(|a| {
@@ -563,6 +588,26 @@ mod tests {
             json!({"type":"user","text":"go"}),
         ];
         assert_eq!(last_assistant_text(&messages).unwrap(), "Running it now.");
+    }
+
+    #[test]
+    fn turn_info_finds_who_sent_the_latest_turn() {
+        let messages = vec![
+            json!({"type":"idle","outcome":"succeeded"}),
+            json!({"type":"assistant","content":[{"type":"text","text":"Saved docs.md."}]}),
+            json!({"type":"assistant","content":[{"type":"tool","name":"write"}]}),
+            json!({"type":"user","text":"save it","metadata":{"jarvis":{"from":"ses_chat"}}}),
+            json!({"type":"assistant","content":[{"type":"text","text":"older"}]}),
+            json!({"type":"user","text":"typed by the user"}),
+        ];
+        let info = turn_info(&messages);
+        assert_eq!(info.from.as_deref(), Some("ses_chat"));
+        assert_eq!(info.reply.as_deref(), Some("Saved docs.md."));
+        assert_eq!(info.error, None);
+        let mine = turn_info(&messages[4..]);
+        assert_eq!((mine.from, mine.reply.as_deref()), (None, Some("older")));
+        let failed = turn_info(&[json!({"type":"assistant","content":[],"error":{"message":"rate limited"}}), json!({"type":"user","text":"x"})]);
+        assert_eq!(failed.error.as_deref(), Some("rate limited"));
     }
 
     #[test]

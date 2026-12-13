@@ -103,6 +103,9 @@ pub struct Snapshot {
     pub queued: usize,
     /// Scheduled prompts of every session, soonest first.
     pub tasks: Vec<crate::schedule::Task>,
+    /// Notifications about managed work sessions, newest first.
+    pub notifications: Vec<crate::notify::Notification>,
+    pub unread: usize,
     pub personality: String,
     /// The model the next turn runs on, as `provider/id`, when known.
     pub model: Option<String>,
@@ -141,6 +144,8 @@ pub struct Exchange {
     pub pending: bool,
     /// The prompt came from the scheduler, not from the user just now.
     pub scheduled: bool,
+    /// The prompt is a work update Jar-vis sent about a managed session.
+    pub work_update: bool,
     pub error: Option<String>,
     /// Milliseconds since the Unix epoch.
     pub time: i64,

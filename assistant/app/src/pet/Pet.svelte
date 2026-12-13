@@ -223,6 +223,9 @@
     {#if snap?.muted}
       <span class="badge mute" title="Muted">🔇</span>
     {/if}
+    {#if (snap?.unread ?? 0) > 0}
+      <span class="unread" title="{snap?.unread} new about your work sessions; open the panel's bell">{snap?.unread}</span>
+    {/if}
   </div>
 
   {#if snap?.session?.mode === "attached"}
@@ -253,6 +256,21 @@
   }
   .pet:active {
     cursor: grabbing;
+  }
+  .unread {
+    position: absolute;
+    right: 0;
+    bottom: 4px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: #dc2626;
+    color: #fff;
+    font: 700 10px/16px system-ui, sans-serif;
+    text-align: center;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
   }
   .badge {
     position: absolute;

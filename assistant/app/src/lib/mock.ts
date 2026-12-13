@@ -15,19 +15,36 @@ let snapshot: Snapshot = {
   backend: { version: "2.0.26", url: "http://127.0.0.1:49374" },
   session: { id: "ses_mock123", title: "Checking the build", directory: "C:/workspace/demo/sessions", mode: "workspace", project: "sessions", agent: "build" },
   history: [
-    { transcript: "what's two plus two", summary: "Four.", details: "", pending: false, scheduled: false, error: null, time: now - 300_000 },
+    { transcript: "what's two plus two", summary: "Four.", details: "", pending: false, scheduled: false, workUpdate: false, error: null, time: now - 300_000 },
+    {
+      transcript: 'Work update: "read the retry docs" in bug-123 finished.',
+      summary: "The docs session finished: retries are configured per client, not globally. Next I am asking it to save that into retry-notes.md.",
+      details: "",
+      pending: false,
+      scheduled: false,
+      workUpdate: true,
+      error: null,
+      time: now - 120_000,
+    },
     {
       transcript: "run the tests and tell me what failed",
       summary: "All 60 tests pass. Nothing failed.",
       details: "## Details\n\n- `cargo test --lib`: **60 passed**\n- Took 0.07 s\n\n```bash\ncargo test --lib\n```",
       pending: false,
       scheduled: true,
+      workUpdate: false,
       error: null,
       time: now - 60_000,
     },
   ],
   permission: null,
   queued: 0,
+  notifications: [
+    { id: 3, kind: "permission", session: "ses_w2", sessionTitle: "fix the flaky retry test", chat: "ses_mock123", text: "bash: git push origin fix/retry", summary: null, request: "per_1", time: now - 30_000, read: false },
+    { id: 2, kind: "finished", session: "ses_w1", sessionTitle: "read the retry docs", chat: "ses_mock123", text: "finished", summary: "Retries are configured per client, not globally.", request: null, time: now - 120_000, read: false },
+    { id: 1, kind: "failed", session: "ses_w0", sessionTitle: "check the deployment", chat: "ses_mock456", text: "provider.transport: rate limited", summary: null, request: null, time: now - 3_600_000, read: true },
+  ],
+  unread: 2,
   tasks: [
     {
       id: "task_1",
@@ -142,6 +159,17 @@ export function install() {
           return;
         case "set_muted":
           return set({ muted: args.muted as boolean });
+        case "notifications_read": {
+          const ids = args.ids as number[] | null;
+          const notifications = snapshot.notifications.map((n) => (!ids || ids.includes(n.id) ? { ...n, read: true } : n));
+          return set({ notifications, unread: notifications.filter((n) => !n.read).length });
+        }
+        case "open_notification": {
+          const notifications = snapshot.notifications.map((n) => (n.id === args.id ? { ...n, read: true } : n));
+          return set({ notifications, unread: notifications.filter((n) => !n.read).length });
+        }
+        case "clear_notifications":
+          return set({ notifications: [], unread: 0 });
         case "cancel_task":
           return set({ tasks: snapshot.tasks.filter((t) => t.id !== args.id) });
         case "attach":
@@ -199,7 +227,7 @@ export function install() {
           set({
             state: "working",
             detail: "bash: npm test",
-            history: [...snapshot.history, { transcript: String(args.text), summary: "", details: "", pending: true, scheduled: false, error: null, time: Date.now() }],
+            history: [...snapshot.history, { transcript: String(args.text), summary: "", details: "", pending: true, scheduled: false, workUpdate: false, error: null, time: Date.now() }],
           });
           return;
         case "memory_status":

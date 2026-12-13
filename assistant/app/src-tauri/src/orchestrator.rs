@@ -20,6 +20,7 @@ use crate::backend::{
     TranscriptItem,
 };
 use crate::chats;
+use crate::notify::{self, Kind, Notification};
 use crate::commands::{self, Command};
 use crate::config::Config;
 use crate::hotkey::HotkeyEvent;
@@ -61,6 +62,11 @@ pub enum Event {
     ModelsChanged,
     /// Something outside the orchestrator changed what the windows show.
     Refresh,
+    /// Mark notifications read; None marks all.
+    NotificationsRead(Option<Vec<u64>>),
+    /// Open a notification: mark it read and switch to the Jarvis chat it belongs to.
+    OpenNotification(u64),
+    ClearNotifications,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -93,11 +99,15 @@ struct Outgoing {
     /// What is sent, when it differs from `text`.
     wire: Option<String>,
     scheduled: bool,
+    /// Message metadata the model does not see.
+    metadata: Option<serde_json::Value>,
+    /// The work session a work update is about.
+    work: Option<String>,
 }
 
 impl Outgoing {
     fn user(text: String) -> Self {
-        Self { text, wire: None, scheduled: false }
+        Self { text, wire: None, scheduled: false, metadata: None, work: None }
     }
 }
 
@@ -145,6 +155,11 @@ pub struct Orchestrator {
     schedule: Schedule,
     /// Scheduled prompts running in sessions other than the current one: id -> title.
     background: HashMap<String, String>,
+    /// Of those, the Jarvis chats answering a work update: chat id -> work session id.
+    background_work: HashMap<String, String>,
+    /// The work session the running turn's work update is about.
+    own_work: Option<String>,
+    notes: notify::Store,
     history: Vec<Exchange>,
     session: Option<SessionSummary>,
     /// The persisted session was confirmed to still exist during this run.
@@ -180,6 +195,9 @@ impl Orchestrator {
             queue: VecDeque::new(),
             schedule: Schedule::load(),
             background: HashMap::new(),
+            background_work: HashMap::new(),
+            own_work: None,
+            notes: notify::Store::load(),
             history: Vec::new(),
             session: None,
             session_verified: false,
@@ -323,6 +341,8 @@ impl Orchestrator {
             permission: self.permission.clone(),
             queued: self.queue.len(),
             tasks: self.schedule.tasks(),
+            notifications: self.notes.items(),
+            unread: self.notes.unread(),
             personality: cfg.persona.active.clone(),
             model,
             variant,
@@ -422,6 +442,9 @@ impl Orchestrator {
             Event::ResyncPersonas => self.sync_personas(true).await,
             Event::ModelsChanged => self.preload_stt(),
             Event::Refresh => {}
+            Event::NotificationsRead(ids) => self.notes.mark_read(ids.as_deref()),
+            Event::OpenNotification(id) => self.open_notification(id).await,
+            Event::ClearNotifications => self.notes.clear(),
         }
         self.publish();
     }
@@ -682,6 +705,7 @@ impl Orchestrator {
                 self.turn_active = true;
                 self.own_turn = true;
                 self.own_scheduled = item.scheduled;
+                self.own_work = item.work.clone();
                 self.intro = None;
                 self.voice_stream = None;
                 self.turn_sent = Some(std::time::Instant::now());
@@ -696,6 +720,7 @@ impl Orchestrator {
                     transcript: item.text,
                     pending: true,
                     scheduled: item.scheduled,
+                    work_update: item.work.is_some(),
                     time: now_ms(),
                     ..Default::default()
                 });
@@ -716,13 +741,14 @@ impl Orchestrator {
         let attached = self.app.state.lock().attached;
         let body = item.wire.as_deref().unwrap_or(&item.text);
         let wire = self.voice_prompt(&session, body);
-        match self.backend().send_prompt(&session, &wire).await {
+        let metadata = item.metadata.as_ref();
+        match self.backend().send_prompt_with(&session, &wire, metadata, None).await {
             // The session was deleted elsewhere. A prompt from the user starts
             // over in a new one; a scheduled prompt belongs to the old one.
             Err(e) if is_not_found(&e) && !attached && !item.scheduled => {
                 let session = self.create_workspace_session().await?;
                 let wire = self.voice_prompt(&session, body);
-                let result = self.backend().send_prompt(&session, &wire).await;
+                let result = self.backend().send_prompt_with(&session, &wire, metadata, None).await;
                 if result.is_ok() { self.voice_sessions.insert(session.id.clone()); }
                 result
             }
@@ -792,7 +818,7 @@ impl Orchestrator {
         tracing::info!("scheduled task {} is due in session {}", task.id, task.session.id);
         let wire = schedule::wire_prompt(&task, now_ms());
         if self.is_current(&task.session.id) {
-            let item = Outgoing { text: task.prompt.clone(), wire: Some(wire), scheduled: true };
+            let item = Outgoing { text: task.prompt.clone(), wire: Some(wire), scheduled: true, metadata: None, work: None };
             if self.turn_active {
                 self.queue.push_back(item);
             } else {
@@ -921,6 +947,7 @@ impl Orchestrator {
         self.turn_active = false;
         self.own_turn = false;
         self.own_scheduled = false;
+        self.own_work = None;
         self.tool_line = None;
         self.permission = None;
         self.queue.clear();
@@ -1138,15 +1165,146 @@ impl Orchestrator {
                 }
                 self.flush_queue().await;
             }
+            // Work sessions that a Jarvis chat manages.
+            BackendEvent::SessionIdle { session, interrupted: false } if !self.is_current(&session) => {
+                self.on_work_done(&session, None).await;
+            }
+            BackendEvent::SessionError { session, message } if !self.is_current(&session) => {
+                self.on_work_done(&session, Some(message)).await;
+            }
+            BackendEvent::PermissionAsked(request) if !self.is_current(&request.session) => {
+                self.on_work_permission(request).await;
+            }
+            BackendEvent::PermissionReplied { id, .. } => {
+                self.notes.resolve_permission(&id);
+            }
             _ => return,
         }
         self.publish();
     }
 
+    // ---- managed work sessions ------------------------------------------------
+
+    /// The managing chat and the latest turn of a work session, when Jarvis started that turn. Turns the user
+    /// started (in OpenChamber, say) are theirs to follow, so they return None.
+    async fn jarvis_turn(&self, id: &str) -> Option<(SessionSummary, String, crate::backend::TurnInfo)> {
+        let info = self.backend().get_session(id).await.ok().flatten()?;
+        if info.is_jarvis_chat() {
+            return None;
+        }
+        let chat = info.metadata.pointer("/jarvis/managedBy").and_then(serde_json::Value::as_str)?.to_string();
+        let turn = match self.backend().turn_info(id).await {
+            Ok(turn) => turn,
+            Err(e) => {
+                tracing::warn!("could not read the latest turn of {id}: {e:#}");
+                return None;
+            }
+        };
+        turn.from.is_some().then_some((info, chat, turn))
+    }
+
+    /// A managed session finished or failed a turn Jarvis gave it: notify, and tell the managing chat.
+    async fn on_work_done(&mut self, id: &str, error: Option<String>) {
+        let Some((info, chat, turn)) = self.jarvis_turn(id).await else { return };
+        let title = info.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "a work session".to_string());
+        let folder = info.directory.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let error = error.or_else(|| turn.error.clone());
+        tracing::info!("managed session {id} {} ; telling chat {chat}", if error.is_some() { "failed" } else { "finished" });
+        self.notes.add(Notification {
+            id: 0,
+            kind: if error.is_some() { Kind::Failed } else { Kind::Finished },
+            session: id.to_string(),
+            session_title: title.clone(),
+            chat: chat.clone(),
+            text: error.clone().unwrap_or_else(|| "finished".to_string()),
+            summary: None,
+            request: None,
+            time: now_ms(),
+            read: false,
+        });
+        let text = crate::work::update_text(id, &title, &folder, &turn, error.as_deref());
+        let metadata = serde_json::json!({ "jarvis": { "workUpdate": true, "session": id } });
+        self.send_work_update(&chat, text, metadata, id).await;
+    }
+
+    async fn send_work_update(&mut self, chat: &str, text: String, metadata: serde_json::Value, work: &str) {
+        if self.is_current(chat) {
+            let headline = crate::work::update_headline(&text).unwrap_or("Work update").to_string();
+            let item = Outgoing { text: headline, wire: Some(text), scheduled: false, metadata: Some(metadata), work: Some(work.to_string()) };
+            if self.turn_active {
+                self.queue.push_back(item);
+            } else {
+                self.send_now(item).await;
+            }
+            return;
+        }
+        // Another chat: OpenCode holds the message until that chat is free; report its answer when it comes.
+        let Ok(Some(info)) = self.backend().get_session(chat).await else {
+            tracing::warn!("the managing chat {chat} is gone; the update stays a notification");
+            return;
+        };
+        let cfg = self.cfg();
+        let own_agent = info.agent.as_ref().is_some_and(|a| personas::list(&cfg).iter().any(|p| &p.name == a));
+        let wire = if own_agent {
+            format!("{}{text}", personas::own_agent_prefix())
+        } else {
+            format!("{}{text}", personas::session_prefix(&cfg, !self.voice_sessions.contains(chat)))
+        };
+        match self.backend().send_prompt_with(&info.as_ref(), &wire, Some(&metadata), Some("queue")).await {
+            Ok(()) => {
+                self.voice_sessions.insert(chat.to_string());
+                let title = info.title.as_deref().map(crate::backend::display_title).unwrap_or("another chat").to_string();
+                self.background.insert(chat.to_string(), title);
+                self.background_work.insert(chat.to_string(), work.to_string());
+            }
+            Err(e) => self.app.toast(ToastLevel::Error, format!("Could not tell Jarvis that a session finished: {e:#}")),
+        }
+    }
+
+    /// A managed session asks for a permission during a turn Jarvis gave it. Only the user answers.
+    async fn on_work_permission(&mut self, request: PermissionRequest) {
+        let Some((info, chat, _)) = self.jarvis_turn(&request.session).await else { return };
+        let title = info.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "a work session".to_string());
+        self.notes.add(Notification {
+            id: 0,
+            kind: Kind::Permission,
+            session: request.session.clone(),
+            session_title: title.clone(),
+            chat,
+            text: request.title.clone(),
+            summary: None,
+            request: Some(request.id.clone()),
+            time: now_ms(),
+            read: false,
+        });
+        self.speak(&format!("The session {title} needs your permission."));
+    }
+
+    async fn open_notification(&mut self, id: u64) {
+        self.notes.mark_read(Some(&[id]));
+        let Some(n) = self.notes.items().into_iter().find(|n| n.id == id) else { return };
+        if self.is_current(&n.chat) {
+            return;
+        }
+        match self.backend().get_session(&n.chat).await {
+            Ok(Some(chat)) => self.attach(chat.as_ref()).await,
+            _ => self.app.toast(ToastLevel::Warn, "The Jarvis chat that managed this session no longer exists."),
+        }
+    }
+
     /// Speak and show the result of a scheduled prompt that ran in another session.
     async fn report_background(&mut self, session_id: &str, title: &str) {
         let Ok(Some(info)) = self.backend().get_session(session_id).await else { return };
+        let work = self.background_work.remove(session_id);
         match self.backend().last_assistant_text(&info.as_ref()).await {
+            // Jarvis answered a work update in a chat that is not on screen: its answer is the report.
+            Ok(text) if work.is_some() => {
+                let answer = reply::split(&text, self.cfg().tts.max_spoken_chars);
+                if let Some(work) = &work {
+                    self.notes.set_summary(work, &answer.summary);
+                }
+                self.speak(&answer.summary);
+            }
             Ok(text) => {
                 // Answers to scheduled prompts may not schedule more.
                 let (text, _) = schedule::extract(&text);
@@ -1161,6 +1319,7 @@ impl Orchestrator {
     async fn finish_turn(&mut self, interrupted: bool) {
         let own = self.own_turn;
         let scheduled = self.own_scheduled;
+        let work = self.own_work.take();
         self.turn_active = false;
         self.own_turn = false;
         self.own_scheduled = false;
@@ -1176,7 +1335,12 @@ impl Orchestrator {
                 }
             } else {
                 match self.backend().last_assistant_text(&session).await {
-                    Ok(text) => self.show_answer(&text, scheduled),
+                    Ok(text) => {
+                        self.show_answer(&text, scheduled);
+                        if let (Some(work), Some(last)) = (&work, self.history.last()) {
+                            self.notes.set_summary(work, &last.summary);
+                        }
+                    }
                     Err(e) => {
                         if let Some(last) = self.history.last_mut().filter(|e| e.pending) {
                             last.pending = false;
@@ -1529,7 +1693,11 @@ pub fn exchanges_from(items: &[TranscriptItem], max_spoken_chars: usize) -> Vec<
     for item in items {
         if item.user {
             let (text, scheduled) = schedule::display_text(&item.text);
-            out.push(Exchange { transcript: text, scheduled, time: item.time, ..Default::default() });
+            let (text, work_update) = match crate::work::update_headline(&text) {
+                Some(headline) => (headline.to_string(), true),
+                None => (text, false),
+            };
+            out.push(Exchange { transcript: text, scheduled, work_update, time: item.time, ..Default::default() });
         } else {
             let (text, _) = schedule::extract(&item.text);
             if text.is_empty() {
@@ -1569,6 +1737,23 @@ mod tests {
     use super::{exchanges_from, same_dir};
     use crate::backend::TranscriptItem;
     use std::path::Path;
+
+    #[test]
+    fn work_updates_show_their_headline_in_history() {
+        let turn = crate::backend::TurnInfo { from: Some("ses_chat".into()), reply: Some("Saved docs.md.".into()), error: None };
+        let update = crate::work::update_text("ses_w", "read the docs", "bug-123", &turn, None);
+        let wire = format!("{}{update}", crate::personas::own_agent_prefix());
+        let items = vec![
+            TranscriptItem { user: true, text: wire, time: 1 },
+            TranscriptItem { user: false, text: "The docs session finished: retries are per client.".into(), time: 2 },
+            TranscriptItem { user: true, text: "thanks".into(), time: 3 },
+        ];
+        let history = exchanges_from(&items, 200);
+        assert_eq!(history[0].transcript, "Work update: \"read the docs\" in bug-123 finished.");
+        assert!(history[0].work_update);
+        assert_eq!(history[0].summary, "The docs session finished: retries are per client.");
+        assert!(!history[1].work_update);
+    }
 
     #[test]
     fn history_is_rebuilt_from_a_transcript() {

@@ -283,6 +283,17 @@ impl AgentBackend for OpenCodeBackend {
         client!(self, conn).prompt(&s.id, text).await
     }
 
+    async fn send_prompt_with(&self, s: &SessionRef, text: &str, metadata: Option<&serde_json::Value>, delivery: Option<&str>) -> Result<()> {
+        let conn = self.conn()?;
+        client!(self, conn).prompt_with(&s.id, text, metadata, delivery).await
+    }
+
+    async fn turn_info(&self, id: &str) -> Result<super::TurnInfo> {
+        let conn = self.conn()?;
+        let messages = client!(self, conn).messages(id, 40).await?;
+        Ok(client::turn_info(&messages))
+    }
+
     async fn abort(&self, s: &SessionRef) -> Result<()> {
         let conn = self.conn()?;
         client!(self, conn).interrupt(&s.id).await

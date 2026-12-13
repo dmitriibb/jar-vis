@@ -14,6 +14,7 @@ pub mod launch;
 pub mod memory;
 pub mod models;
 pub mod notes_sync;
+pub mod notify;
 pub mod orchestrator;
 pub mod personas;
 pub mod pets;
@@ -172,6 +173,9 @@ pub fn run() {
             ipc::list_projects,
             ipc::list_sessions,
             ipc::list_chats,
+            ipc::notifications_read,
+            ipc::open_notification,
+            ipc::clear_notifications,
             ipc::attach,
             ipc::detach,
             ipc::open_session_in,
