@@ -475,7 +475,19 @@ async fn check_opencode(cfg: &Config, memory_running: bool, report: &mut Report)
                 Err(e) => report.action("agent", format!("{e:#}")),
             }
             if cfg.memory.enabled {
-                match backend.list_mcp(&dir).await {
+                // Right after OpenCode reloads, the server shows "pending" while it connects.
+                let mut listed = backend.list_mcp(&dir).await;
+                for _ in 0..8 {
+                    let pending = listed
+                        .as_ref()
+                        .is_ok_and(|s| s.iter().any(|(name, state)| name == "jarvis_memory" && state == "pending"));
+                    if !pending {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    listed = backend.list_mcp(&dir).await;
+                }
+                match listed {
                     Ok(servers) => match servers.iter().find(|(name, _)| name == "jarvis_memory") {
                         // OpenCode keeps saying "connected" for a while after the service stops.
                         Some((_, state)) if state == "connected" && !memory_running => {
