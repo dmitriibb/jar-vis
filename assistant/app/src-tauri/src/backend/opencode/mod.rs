@@ -240,7 +240,17 @@ impl AgentBackend for OpenCodeBackend {
     async fn create_session(&self, dir: &Path, opts: &SessionOpts) -> Result<SessionSummary> {
         let conn = self.conn()?;
         std::fs::create_dir_all(dir).ok();
-        client!(self, conn).create_session(dir, opts.agent.as_deref(), opts.model.as_ref()).await
+        client!(self, conn).create_session(dir, opts.agent.as_deref(), opts.model.as_ref(), opts.metadata.as_ref()).await
+    }
+
+    async fn list_all_sessions(&self) -> Result<Vec<SessionSummary>> {
+        let conn = self.conn()?;
+        client!(self, conn).list_all_sessions().await
+    }
+
+    async fn update_session(&self, id: &str, title: Option<&str>, metadata: Option<&serde_json::Value>) -> Result<()> {
+        let conn = self.conn()?;
+        client!(self, conn).update_session(id, title, metadata).await
     }
 
     async fn get_session(&self, id: &str) -> Result<Option<SessionSummary>> {

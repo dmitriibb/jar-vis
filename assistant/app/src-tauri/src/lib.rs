@@ -4,6 +4,7 @@ pub mod app;
 pub mod audio;
 pub mod backend;
 pub mod bundled;
+pub mod chats;
 pub mod commands;
 pub mod config;
 pub mod datadir;
@@ -169,6 +170,7 @@ pub fn run() {
             ipc::cancel_task,
             ipc::list_projects,
             ipc::list_sessions,
+            ipc::list_chats,
             ipc::attach,
             ipc::detach,
             ipc::open_session_in,

@@ -19,6 +19,7 @@ use crate::backend::{
     AgentBackend, BackendEvent, ModelRef, PermissionReply, PermissionRequest, SessionOpts, SessionRef, SessionSummary,
     TranscriptItem,
 };
+use crate::chats;
 use crate::commands::{self, Command};
 use crate::config::Config;
 use crate::hotkey::HotkeyEvent;
@@ -257,7 +258,14 @@ impl Orchestrator {
     fn session_view(&self) -> Option<SessionView> {
         let state = self.app.state.lock();
         let current = state.current_session.as_ref()?;
-        let title = self.session.as_ref().filter(|s| s.id == current.id).and_then(|s| s.title.clone());
+        let title = self
+            .session
+            .as_ref()
+            .filter(|s| s.id == current.id)
+            .and_then(|s| s.title.as_deref())
+            .map(crate::backend::display_title)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string);
         Some(SessionView {
             agent: self.session.as_ref().filter(|s| s.id == current.id).and_then(|s| s.agent.clone()),
             id: current.id.clone(),
@@ -893,7 +901,8 @@ impl Orchestrator {
             );
         }
         let model = self.configured_model();
-        let info = self.backend().create_session(&dir, &SessionOpts { agent, model }).await?;
+        let opts = SessionOpts { agent, model, metadata: Some(crate::backend::chat_metadata()) };
+        let info = self.backend().create_session(&dir, &opts).await?;
         let session = info.as_ref();
         tracing::info!("created session {} in {}", session.id, session.directory.display());
         self.app.update_state(|s| {
@@ -930,7 +939,8 @@ impl Orchestrator {
             return Err(anyhow!("opencode is not running"));
         }
         let model = self.configured_model();
-        let info = self.backend().create_session(dir, &SessionOpts { agent: None, model }).await?;
+        let opts = SessionOpts { agent: None, model, metadata: Some(crate::backend::chat_metadata()) };
+        let info = self.backend().create_session(dir, &opts).await?;
         self.attach(info.as_ref()).await;
         Ok(())
     }
@@ -1028,6 +1038,8 @@ impl Orchestrator {
                 let workspace = self.cfg().workspace_dir();
                 self.default_model = self.backend().default_model(&workspace).await.ok().flatten().map(|m| m.key());
                 self.sync_personas(false).await;
+                let backend = self.app.backend.clone();
+                tokio::spawn(async move { chats::mark_old_chats(backend.as_ref()).await });
                 self.resync().await;
                 if self.history.is_empty() {
                     self.reload_history().await;
@@ -1055,6 +1067,14 @@ impl Orchestrator {
             }
             BackendEvent::Disconnected => {
                 self.connected = false;
+            }
+            BackendEvent::SessionRenamed { session, title } => {
+                if let Some(s) = self.session.as_mut().filter(|s| s.id == session) {
+                    s.title = Some(title.clone());
+                    self.schedule.set_title(&session, crate::backend::display_title(&title));
+                }
+                let backend = self.app.backend.clone();
+                tokio::spawn(async move { chats::prefix_if_chat(backend.as_ref(), &session, &title).await });
             }
             BackendEvent::SessionBusy { session } if self.is_current(&session) => {
                 self.turn_active = true;
@@ -1169,7 +1189,7 @@ impl Orchestrator {
             // opencode names the session after the first turn.
             if let Ok(Some(info)) = self.backend().get_session(&session.id).await {
                 if let Some(title) = &info.title {
-                    self.schedule.set_title(&info.id, title);
+                    self.schedule.set_title(&info.id, crate::backend::display_title(title));
                 }
                 self.session = Some(info);
             }

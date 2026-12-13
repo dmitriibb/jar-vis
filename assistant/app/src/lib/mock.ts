@@ -181,6 +181,11 @@ export function install() {
           return null;
         case "list_projects":
           return [{ id: "p1", name: "jar-vis", directory: "C:/workspace/demo" }];
+        case "list_chats":
+          return [
+            { id: "ses_mock123", title: "Checking the build", directory: "C:/workspace", agent: "jarvis", updated: now - 60_000 },
+            { id: "ses_mock456", title: "investigating bug 123", directory: "C:/workspace", agent: "jarvis", updated: now - 7_200_000 },
+          ];
         case "list_sessions":
           return [
             { id: "ses_mock123", title: "Checking the build", directory: "C:/workspace/demo/sessions", agent: "jarvis", updated: now - 60_000 },

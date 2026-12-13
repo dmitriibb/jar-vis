@@ -53,6 +53,8 @@ struct SessionInfo {
     model: Option<ModelRef>,
     location: Location,
     time: SessionTime,
+    #[serde(default)]
+    metadata: Value,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +81,7 @@ impl From<SessionInfo> for SessionSummary {
                 m.with_variant(&variant)
             }),
             updated: s.time.updated as i64,
+            metadata: s.metadata,
         }
     }
 }
@@ -149,13 +152,36 @@ impl Client<'_> {
         Ok(res.data.into_iter().map(Into::into).collect())
     }
 
+    /// Recent top-level sessions of every folder, newest first.
+    pub async fn list_all_sessions(&self) -> Result<Vec<SessionSummary>> {
+        let req = self.request(Method::GET, "/api/session").query(&[("order", "desc"), ("limit", "200"), ("parentID", "null")]);
+        let res: Data<Vec<SessionInfo>> = Self::send(req).await?.json().await?;
+        Ok(res.data.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn update_session(&self, id: &str, title: Option<&str>, metadata: Option<&Value>) -> Result<()> {
+        let mut body = json!({});
+        if let Some(title) = title {
+            body["title"] = json!(title);
+        }
+        if let Some(metadata) = metadata {
+            body["metadata"] = metadata.clone();
+        }
+        Self::send(self.request(Method::PATCH, &format!("/api/session/{id}")).json(&body)).await?;
+        Ok(())
+    }
+
     pub async fn create_session(
         &self,
         dir: &Path,
         agent: Option<&str>,
         model: Option<&ModelRef>,
+        metadata: Option<&Value>,
     ) -> Result<SessionSummary> {
         let mut body = json!({ "location": { "directory": dir } });
+        if let Some(metadata) = metadata {
+            body["metadata"] = metadata.clone();
+        }
         if let Some(agent) = agent {
             body["agent"] = json!(agent);
         }

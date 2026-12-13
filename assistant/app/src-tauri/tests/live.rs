@@ -59,7 +59,8 @@ async fn opencode_round_trip() {
     assert!(!projects.is_empty());
 
     let agent = agents.iter().find(|a| *a == "jarvis").cloned();
-    let session = backend.create_session(&dir, &SessionOpts { agent: agent.clone(), model: None }).await.expect("create session");
+    let opts = SessionOpts { agent: agent.clone(), model: None, metadata: Some(jar_vis_lib::backend::chat_metadata()) };
+    let session = backend.create_session(&dir, &opts).await.expect("create session");
     let sref = session.as_ref();
     println!("session {} (agent {:?})", session.id, session.agent);
     assert_eq!(session.agent, agent);
@@ -68,6 +69,12 @@ async fn opencode_round_trip() {
         assert!(backend.get_session(&session.id).await?.is_some());
         let listed = backend.list_sessions(&dir).await?;
         assert!(listed.iter().any(|s| s.id == session.id), "the new session is listed for its directory");
+        let chats = jar_vis_lib::chats::list(backend.as_ref()).await?;
+        assert!(chats.iter().any(|s| s.id == session.id), "a session made with the chat mark is a Jarvis chat");
+        backend.update_session(&session.id, Some("jarvis - live test"), None).await?;
+        let renamed = backend.get_session(&session.id).await?.expect("still there");
+        assert_eq!(renamed.title.as_deref(), Some("jarvis - live test"));
+        assert!(renamed.is_jarvis_chat(), "renaming keeps the metadata");
         assert!(backend.pending_permissions(&sref).await?.is_empty());
 
         backend.send_prompt(&sref, "Reply with exactly one word: pong").await?;

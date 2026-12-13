@@ -288,6 +288,12 @@ pub async fn list_sessions(
     .map_err(err)
 }
 
+/// Jarvis chats of every folder, newest first, titles without the `jarvis - ` prefix.
+#[tauri::command]
+pub async fn list_chats(app: Shared<'_>) -> CmdResult<Vec<SessionSummary>> {
+    crate::chats::list(app.backend.as_ref()).await.map_err(err)
+}
+
 #[tauri::command]
 pub fn attach(app: Shared, session_id: String, directory: PathBuf) {
     app.send(Event::Attach(SessionRef { id: session_id, directory }));

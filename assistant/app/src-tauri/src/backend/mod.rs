@@ -8,7 +8,38 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use tokio::sync::broadcast;
+
+/// Title prefix that marks a Jarvis chat in OpenCode and OpenChamber.
+pub const CHAT_PREFIX: &str = "jarvis - ";
+
+/// Session metadata that marks a Jarvis chat. OpenCode keeps it opaque.
+pub fn chat_metadata() -> Value {
+    json!({ "jarvis": { "role": "chat" } })
+}
+
+/// The title a Jarvis chat should have in OpenCode, or None when it already has it.
+pub fn prefixed_title(title: &str) -> Option<String> {
+    let title = title.trim();
+    if title.is_empty() || title.to_lowercase().starts_with(CHAT_PREFIX) {
+        return None;
+    }
+    Some(format!("{CHAT_PREFIX}{title}"))
+}
+
+/// The title shown inside Jar-vis, where every chat is a Jarvis chat.
+pub fn display_title(title: &str) -> &str {
+    let t = title.trim();
+    // Compare without the prefix's trailing space, so a bare "jarvis -" is caught after trimming.
+    let head = CHAT_PREFIX.trim_end();
+    match t.get(..head.len()) {
+        Some(h) if h.eq_ignore_ascii_case(head) && (t.len() == head.len() || t[head.len()..].starts_with(' ')) => {
+            t[head.len()..].trim_start()
+        }
+        _ => t,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +59,9 @@ pub struct SessionSummary {
     pub model: Option<ModelRef>,
     /// Milliseconds since the Unix epoch.
     pub updated: i64,
+    /// OpenCode's opaque session metadata; Jarvis keeps its marks under `jarvis`.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub metadata: Value,
 }
 
 /// A model, written `provider/id` in the config and the UI.
@@ -77,6 +111,16 @@ impl SessionSummary {
     pub fn as_ref(&self) -> SessionRef {
         SessionRef { id: self.id.clone(), directory: self.directory.clone() }
     }
+
+    /// Created by Jar-vis for talking to Jarvis. Older chats carry no mark yet; see [`Self::needs_chat_mark`].
+    pub fn is_jarvis_chat(&self) -> bool {
+        self.metadata.pointer("/jarvis/role").and_then(Value::as_str) == Some("chat")
+    }
+
+    /// A chat from before the mark existed: the `jarvis` agent and no Jarvis metadata at all.
+    pub fn needs_chat_mark(&self) -> bool {
+        self.agent.as_deref() == Some("jarvis") && self.metadata.get("jarvis").is_none()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,6 +154,8 @@ pub struct SessionOpts {
     pub agent: Option<String>,
     /// Model the new session starts with. None keeps the backend's default.
     pub model: Option<ModelRef>,
+    /// Session metadata to store with it.
+    pub metadata: Option<Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +191,8 @@ pub enum BackendEvent {
     /// The turn finished. `interrupted` is true when it was aborted.
     SessionIdle { session: String, interrupted: bool },
     SessionError { session: String, message: String },
+    /// OpenCode named or renamed a session.
+    SessionRenamed { session: String, title: String },
 }
 
 #[async_trait]
@@ -158,6 +206,10 @@ pub trait AgentBackend: Send + Sync {
     async fn list_sessions(&self, dir: &Path) -> Result<Vec<SessionSummary>>;
     /// Top-level sessions anywhere in a project, newest first.
     async fn list_project_sessions(&self, project_id: &str) -> Result<Vec<SessionSummary>>;
+    /// Recent top-level sessions of every folder, newest first.
+    async fn list_all_sessions(&self) -> Result<Vec<SessionSummary>>;
+    /// Change a session's title and/or replace its metadata.
+    async fn update_session(&self, id: &str, title: Option<&str>, metadata: Option<&Value>) -> Result<()>;
     async fn create_session(&self, dir: &Path, opts: &SessionOpts) -> Result<SessionSummary>;
     /// None when the session no longer exists.
     async fn get_session(&self, id: &str) -> Result<Option<SessionSummary>>;
@@ -182,4 +234,46 @@ pub trait AgentBackend: Send + Sync {
     /// A URL that opens the backend's own web UI, already authenticated.
     async fn web_url(&self) -> Result<String>;
     fn subscribe(&self) -> broadcast::Receiver<BackendEvent>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn summary(agent: Option<&str>, metadata: Value) -> SessionSummary {
+        SessionSummary {
+            id: "ses_1".into(),
+            title: None,
+            directory: PathBuf::from("projects"),
+            agent: agent.map(str::to_string),
+            model: None,
+            updated: 0,
+            metadata,
+        }
+    }
+
+    #[test]
+    fn chat_titles_get_one_prefix_and_lose_it_in_jarvis() {
+        assert_eq!(prefixed_title("investigating bug 123").as_deref(), Some("jarvis - investigating bug 123"));
+        assert_eq!(prefixed_title("jarvis - investigating bug 123"), None);
+        assert_eq!(prefixed_title("Jarvis - Bug"), None);
+        assert_eq!(prefixed_title("  "), None);
+        assert_eq!(display_title("jarvis - investigating bug 123"), "investigating bug 123");
+        assert_eq!(display_title("JARVIS - x"), "x");
+        assert_eq!(display_title("fix the flaky test"), "fix the flaky test");
+        assert_eq!(display_title("jarvis"), "jarvis");
+    }
+
+    #[test]
+    fn tells_jarvis_chats_and_unmarked_old_ones() {
+        assert!(summary(Some("build"), chat_metadata()).is_jarvis_chat());
+        assert!(!summary(Some("jarvis"), Value::Null).is_jarvis_chat());
+        assert!(summary(Some("jarvis"), Value::Null).needs_chat_mark());
+        assert!(summary(Some("jarvis"), json!({"other": 1})).needs_chat_mark());
+        assert!(!summary(Some("jarvis"), json!({"jarvis": {"managedBy": "ses_2"}})).needs_chat_mark());
+        assert!(!summary(Some("build"), Value::Null).needs_chat_mark());
+        let s = summary(None, chat_metadata());
+        assert_eq!(serde_json::to_value(&s).unwrap()["metadata"]["jarvis"]["role"], "chat");
+        assert!(serde_json::to_value(summary(None, Value::Null)).unwrap().get("metadata").is_none());
+    }
 }

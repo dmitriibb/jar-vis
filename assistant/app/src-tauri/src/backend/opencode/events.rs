@@ -61,6 +61,10 @@ impl Normalizer {
                 session: session()?,
                 text: data.get("delta")?.as_str()?.to_string(),
             }),
+            "session.renamed" => Some(BackendEvent::SessionRenamed {
+                session: session()?,
+                title: data.get("title")?.as_str()?.to_string(),
+            }),
             "permission.asked" => Some(BackendEvent::PermissionAsked(permission_request(data)?)),
             "permission.replied" => Some(BackendEvent::PermissionReplied {
                 session: session()?,
@@ -197,6 +201,17 @@ mod tests {
         );
         let replied = json!({"type":"permission.replied","data":{"sessionID":"s1","requestID":"per_1","reply":"once"}});
         assert_eq!(n.normalize(&replied), Some(BackendEvent::PermissionReplied { session: "s1".into(), id: "per_1".into() }));
+    }
+
+    #[test]
+    fn session_renamed() {
+        let mut n = Normalizer::default();
+        let renamed = json!({"type":"session.renamed","data":{"sessionID":"s1","title":"Simple addition answer"}});
+        assert_eq!(
+            n.normalize(&renamed),
+            Some(BackendEvent::SessionRenamed { session: "s1".into(), title: "Simple addition answer".into() })
+        );
+        assert_eq!(n.normalize(&json!({"type":"session.renamed","data":{"sessionID":"s1"}})), None);
     }
 
     #[test]

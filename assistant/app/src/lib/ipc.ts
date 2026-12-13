@@ -48,6 +48,8 @@ export const api = {
   listProjects: () => invoke<ProjectRef[]>("list_projects"),
   listSessions: (projectId: string | null, directory: string | null = null) =>
     invoke<SessionSummary[]>("list_sessions", { projectId, directory }),
+  /** Jarvis chats of every folder, titles without the "jarvis - " prefix. */
+  listChats: () => invoke<SessionSummary[]>("list_chats"),
   attach: (sessionId: string, directory: string) => invoke<void>("attach", { sessionId, directory }),
   detach: () => invoke<void>("detach"),
   openSessionIn: (target: OpenTarget) => invoke<void>("open_session_in", { target }),
