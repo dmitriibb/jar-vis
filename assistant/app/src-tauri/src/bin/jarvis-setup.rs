@@ -480,6 +480,14 @@ async fn check_opencode(cfg: &Config, memory_running: bool, report: &mut Report)
                 ),
                 Err(e) => report.action("agent", format!("{e:#}")),
             }
+            // The installer stops running work tools to replace their file; OpenCode then marks them failed.
+            match backend.reconnect_failed_mcp(work::MCP_NAME).await {
+                Ok(fixed) if !fixed.is_empty() => {
+                    report.fixed("work tools", format!("started again in {} folder(s) OpenCode had loaded", fixed.len()))
+                }
+                Ok(_) => {}
+                Err(e) => report.info("work tools", format!("could not check the loaded folders: {e:#}")),
+            }
             // Right after OpenCode reloads, a server shows "pending" while it connects.
             let ours = |name: &str| name == memory::MCP_NAME || name == work::MCP_NAME;
             let mut listed = backend.list_mcp(&dir).await;

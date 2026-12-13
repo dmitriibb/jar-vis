@@ -108,6 +108,21 @@ impl OpenCodeBackend {
         Client { http: &self.http, conn: &conn }.list_mcp(dir).await
     }
 
+    /// Reconnect the MCP server `name` in every folder OpenCode has loaded where it shows "failed", for example
+    /// after the installer stopped its process to replace the file. Returns the folders it fixed.
+    pub async fn reconnect_failed_mcp(&self, name: &str) -> Result<Vec<PathBuf>> {
+        let conn = self.conn()?;
+        let client = Client { http: &self.http, conn: &conn };
+        let mut fixed = Vec::new();
+        for dir in client.loaded_locations().await? {
+            let failed = client.list_mcp(&dir).await.unwrap_or_default().iter().any(|(n, state)| n == name && state == "failed");
+            if failed && client.connect_mcp(&dir, name).await.is_ok() {
+                fixed.push(dir);
+            }
+        }
+        Ok(fixed)
+    }
+
     /// Folders of the sessions that are running a turn now. Used by
     /// `jarvis-setup setup` so it does not reload a folder under a busy session.
     pub async fn busy_dirs(&self) -> Result<Vec<PathBuf>> {

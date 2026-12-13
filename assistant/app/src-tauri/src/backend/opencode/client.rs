@@ -365,6 +365,19 @@ impl Client<'_> {
         Ok(agents)
     }
 
+    /// The folders OpenCode has loaded right now.
+    pub async fn loaded_locations(&self) -> Result<Vec<PathBuf>> {
+        let res: Value = Self::send(self.request(Method::GET, "/api/debug/location")).await?.json().await?;
+        let list = res.get("data").unwrap_or(&res).as_array().cloned().unwrap_or_default();
+        Ok(list.iter().filter_map(|l| l.get("directory").and_then(Value::as_str)).map(PathBuf::from).collect())
+    }
+
+    /// Start an MCP server again in one folder, after it stopped or failed.
+    pub async fn connect_mcp(&self, dir: &Path, name: &str) -> Result<()> {
+        Self::send(Self::at(self.request(Method::POST, &format!("/api/experimental/mcp/{name}/connect")), dir)).await?;
+        Ok(())
+    }
+
     /// Drop the cached instance for one directory so its config is re-read.
     pub async fn evict_location(&self, dir: &Path) -> Result<()> {
         Self::send(Self::at(self.request(Method::DELETE, "/api/debug/location"), dir)).await?;

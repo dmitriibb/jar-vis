@@ -80,7 +80,8 @@ something; the line says what) or `INFO`. The exit code is 1 when anything needs
      and stop your OpenCode sessions; that file denies them to every agent, and the `jarvis` agent allows them for
      itself. Files Jar-vis did not write are never changed.
 5. **Smoke test** (`jarvis-setup check`): config and folders, memory health and the notes index, the models, OpenCode reachable with the
-   `jarvis` agent, `jarvis_memory` and `jarvis_work` connected, whether OpenChamber shares OpenCode's service (an
+   `jarvis` agent, `jarvis_memory` and `jarvis_work` connected (it starts the work tools again in each folder
+   OpenCode has loaded, since step 3 stopped them; `FIXED work tools`), whether OpenChamber shares OpenCode's service (an
    `INFO` line when it does not; see below), and a speech round trip (the voice says a sentence and speech recognition
    must hear it).
 6. **Launch.** Starts Jar-vis (the pet appears on the desktop) and lists the manual steps left.
