@@ -26,8 +26,9 @@ Memory service, from `services/knowledge` with its development database (`docker
 `cargo test --locked --test memory -- --ignored --nocapture` covers keyword and meaning search, tags, corrections, the
 `/memory/mcp` tools and forgetting. It downloads the 65 MB embedding model on the first run.
 
-CI (`.github/workflows/ci.yml`) runs the frontend check, `cargo test --lib` and a debug build on Windows and macOS (Apple
-Silicon) for every push and pull request, plus the Web, Server and Knowledge tests on Linux. Live tests do not run in CI.
+CI (`.github/workflows/ci.yml`) runs only when started by hand (Actions > CI > Run workflow), not on push. It runs the
+frontend check, `cargo test --lib` and a debug build on Windows (and on macOS, Apple Silicon, when "Also build on macOS"
+is ticked), plus the Web, Server and Knowledge tests on Linux. Live tests do not run in CI.
 
 ### Windows toolchain notes
 

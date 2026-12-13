@@ -1,13 +1,16 @@
 name: CI
 
-# Development happens on Windows; this keeps macOS (Apple Silicon) building and
-# passing its unit tests on every change. Live tests (`--ignored`) need OpenCode,
-# speech models or a database and do not run here.
+# Runs only when started by hand (Actions > CI > Run workflow), not on push or pull
+# requests: runner minutes add up, and the product is built and tested on Windows
+# first. Tick "Also build on macOS" to check the Apple Silicon build. Live tests
+# (`--ignored`) need OpenCode, speech models or a database and do not run here.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Also build on macOS
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -22,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ inputs.macos && fromJSON('["windows-latest", "macos-latest"]') || fromJSON('["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:

@@ -247,6 +247,7 @@ All development runs on Windows, and the Mac only gets finished work. So the Win
 3. **CI on every push and pull request:** a new workflow builds Desktop and runs unit tests on `windows-latest` and `macos-latest` (arm64; `macos-14` was retired), plus the knowledge service tests.
    - This is how macOS compile, link and test failures are caught while developing on Windows.
    - The release workflow is unchanged.
+   - Later changed to run by hand only, with macOS off by default: runner minutes added up (macOS costs ten times Windows), and the product is finished on Windows before macOS work resumes.
 4. **Platform rules for new code:**
    - Paths come from `directories` or `config`, never string concatenation with `/` or `\`.
    - Scripts come in pairs: `.ps1` for Windows and `.sh` for macOS, built from the same list of steps.

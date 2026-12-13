@@ -2,6 +2,8 @@ name: Release
 
 # Builds installers for Windows and macOS (Apple Silicon and Intel). A v* tag attaches them to a draft
 # GitHub Release; started by hand without a tag, it only builds (a check that releases still work).
+# It never runs on ordinary pushes. macOS minutes cost ten times Windows ones, so run it only when
+# a release is due.
 on:
   push:
     tags: ["v*"]
