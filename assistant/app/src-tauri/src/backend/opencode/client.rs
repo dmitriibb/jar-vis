@@ -240,6 +240,47 @@ impl Client<'_> {
         Ok(())
     }
 
+    /// Send a message with metadata the model does not see. `delivery` is `queue` (after the current work) or
+    /// `steer` (before the agent's next model call); OpenCode's default is `steer`.
+    pub async fn prompt_with(&self, id: &str, text: &str, metadata: Option<&Value>, delivery: Option<&str>) -> Result<()> {
+        let mut body = json!({ "text": text });
+        if let Some(metadata) = metadata {
+            body["metadata"] = metadata.clone();
+        }
+        if let Some(delivery) = delivery {
+            body["delivery"] = json!(delivery);
+        }
+        Self::send(self.request(Method::POST, &format!("/api/session/{id}/prompt")).json(&body)).await?;
+        Ok(())
+    }
+
+    /// Recent top-level sessions of every folder as OpenCode returns them, newest first.
+    pub async fn sessions_raw(&self, limit: usize) -> Result<Vec<Value>> {
+        let limit = limit.to_string();
+        let req = self.request(Method::GET, "/api/session").query(&[("order", "desc"), ("limit", limit.as_str()), ("parentID", "null")]);
+        let res: Data<Vec<Value>> = Self::send(req).await?.json().await?;
+        Ok(res.data)
+    }
+
+    /// One session as OpenCode returns it; None when it does not exist.
+    pub async fn session_raw(&self, id: &str) -> Result<Option<Value>> {
+        match Self::send(self.request(Method::GET, &format!("/api/session/{id}"))).await {
+            Ok(res) => Ok(Some(res.json::<Data<Value>>().await?.data)),
+            Err(e) if is_not_found(&e) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// A session's messages as OpenCode returns them, newest first.
+    pub async fn messages(&self, id: &str, limit: usize) -> Result<Vec<Value>> {
+        let limit = limit.to_string();
+        let req = self
+            .request(Method::GET, &format!("/api/session/{id}/message"))
+            .query(&[("order", "desc"), ("limit", limit.as_str())]);
+        let res: Data<Vec<Value>> = Self::send(req).await?.json().await?;
+        Ok(res.data)
+    }
+
     pub async fn interrupt(&self, id: &str) -> Result<()> {
         Self::send(self.request(Method::POST, &format!("/api/session/{id}/interrupt"))).await?;
         Ok(())

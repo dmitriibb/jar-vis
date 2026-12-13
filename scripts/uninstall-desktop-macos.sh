@@ -87,6 +87,8 @@ step_setup() {
 step_remove_app() {
   printf "\n[3] Remove the app\n"
   if [ ! -d "$INSTALLED" ]; then result OK "app" "not installed"; return; fi
+  # OpenCode may still run the work tools from the app bundle.
+  pkill -f "$INSTALLED/Contents/MacOS/jarvis-work" >/dev/null 2>&1 || true
   if rm -rf "$INSTALLED"; then
     result FIXED "app" "removed $INSTALLED"
   else

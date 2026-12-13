@@ -91,6 +91,10 @@ function Step-RemoveApp {
         Write-Result 'ACTION NEEDED' 'app' "no uninstaller in $InstallDir; remove Jar-vis in Settings > Apps"
         return
     }
+    # OpenCode may still run the work tools from the install folder, which would keep their file there.
+    Get-Process jarvis-work -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
     # The NSIS uninstaller copies itself to a temporary folder and returns at once; wait for the files to go.
     Start-Process -FilePath $Uninstaller -ArgumentList '/S' -Wait | Out-Null
     for ($i = 0; $i -lt 30 -and (Test-Path $InstalledExe); $i++) { Start-Sleep -Seconds 1 }

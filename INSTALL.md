@@ -57,12 +57,13 @@ something; the line says what) or `INFO`. The exit code is 1 when anything needs
      Visual Studio, Docker Desktop and OpenCode.
    - macOS: Apple Silicon, Xcode command-line tools, Homebrew, Rust, Node.js 22+, CMake, Docker Desktop, OpenCode 2.x.
      Missing tools are installed with Homebrew, except the Xcode tools, Homebrew itself, Docker Desktop and OpenCode.
-2. **Build.** `npm ci`, then `tauri build`, which builds the frontend, the app and `jarvis-setup` in one compile, then
+2. **Build.** `npm ci`, then `tauri build`, which builds the frontend, the app, `jarvis-setup` and `jarvis-work` in one compile, then
    the installer (Windows NSIS) or app bundle (macOS). Skipped when the build is newer than the sources.
 3. **Install.**
    - Windows: the installer runs silently for this user into `%LOCALAPPDATA%\Jar-vis`.
    - macOS: the app is copied to `/Applications/Jar-vis.app` and signed ad hoc.
-   - A running Jar-vis is closed first and started again in step 6.
+   - A running Jar-vis is closed first and started again in step 6. Running work tools (`jarvis-work`, which OpenCode
+     starts) are stopped too, so their file can be replaced; OpenCode starts them again in step 4.
 4. **Jar-vis setup** (`jarvis-setup setup`, built in step 2):
    - Data folder and projects folder, and `config.toml` (`%APPDATA%\jarvis\` on Windows,
      `~/Library/Application Support/jarvis/` on macOS) with the default hotkey, so the first-run wizard is skipped.
@@ -74,11 +75,14 @@ something; the line says what) or `INFO`. The exit code is 1 when anything needs
    - Speech models: Parakeet TDT 0.6B for speech recognition (about 480 MB) and the Lessac voice (about 70 MB),
      checked against their checksums.
    - OpenCode: installs the personalities and skills into OpenCode's global config (`~/.config/opencode/agents` and
-     `skills`) and registers the memory tools (`jarvis_memory`) in `~/.config/opencode/opencode.json`. Files Jar-vis
-     did not write are never changed.
+     `skills`) and registers the memory tools (`jarvis_memory`) and the work tools (`jarvis_work`, the installed
+     `jarvis-work` binary) in `~/.config/opencode/opencode.json`. The work tools let Jarvis see, start, read, message
+     and stop your OpenCode sessions; that file denies them to every agent, and the `jarvis` agent allows them for
+     itself. Files Jar-vis did not write are never changed.
 5. **Smoke test** (`jarvis-setup check`): config and folders, memory health and the notes index, the models, OpenCode reachable with the
-   `jarvis` agent and `jarvis_memory` connected, and a speech round trip (the voice says a sentence and speech
-   recognition must hear it).
+   `jarvis` agent, `jarvis_memory` and `jarvis_work` connected, whether OpenChamber shares OpenCode's service (an
+   `INFO` line when it does not; see below), and a speech round trip (the voice says a sentence and speech recognition
+   must hear it).
 6. **Launch.** Starts Jar-vis (the pet appears on the desktop) and lists the manual steps left.
 
 ## What to do for each ACTION NEEDED
@@ -106,6 +110,8 @@ something; the line says what) or `INFO`. The exit code is 1 when anything needs
 | agents and skills: … was not written by Jar-vis | A file of yours has the same name as one Jar-vis installs. Rename or remove yours, then re-run. |
 | agent: jarvis is not listed | Restart OpenCode's background service (`opencode service stop`, then `opencode service start`) and re-run. |
 | memory tools: jarvis_memory is … | Memory is not running; fix the memory line first. Then re-run. |
+| work tools: jarvis-work is not installed | The app is missing or older than this checkout. Run the install script again. |
+| work tools: jarvis_work is … / not registered | Run `jarvis-setup setup` (or the install script) again. If it stays `failed`, restart OpenCode's background service and re-run. |
 | notes: the memory service is too old | The memory image predates notes search. Re-run the install script from an updated checkout; it rebuilds the image. |
 | microphone (Windows) | Settings → Privacy & security → Microphone: turn on "Let desktop apps access your microphone". |
 
@@ -121,6 +127,10 @@ something; the line says what) or `INFO`. The exit code is 1 when anything needs
   hold-to-talk or the panel's microphone button.
 - **Optional:** add your work tools (for example a Confluence or Jira MCP server) to OpenCode in your own
   `~/.config/opencode/opencode.jsonc`. Jar-vis never edits that file.
+- **OpenChamber (optional).** OpenChamber normally runs its own OpenCode server, so sessions Jarvis drives show up
+  there only after a reload. To see them live and continue them there, set `"useGlobalOpenCodeService": true` in
+  `~/.config/openchamber/settings.json` and restart OpenChamber; it then uses the same OpenCode service as Jar-vis.
+  The smoke test reports this setting but never changes it.
 
 ## Upgrade
 
@@ -179,8 +189,10 @@ It prints the same `OK` / `FIXED` / `ACTION NEEDED` / `INFO` lines as the instal
    - stops and removes the memory containers. Docker must be running (otherwise `ACTION NEEDED`: start Docker
      Desktop and re-run), because the containers would start again with it;
    - removes the files Jar-vis wrote into OpenCode's global config (listed in `~/.config/opencode/jarvis-managed.json`),
-     then that list. Files you edited after Jar-vis wrote them stay, each named on an `INFO kept` line.
+     then that list. Files you edited after Jar-vis wrote them stay, each named on an `INFO kept` line. This also
+     unregisters the memory and work tools.
 3. Removes the app: Windows runs its uninstaller in `%LOCALAPPDATA%\Jar-vis`; macOS deletes `/Applications/Jar-vis.app`.
+   Work tools OpenCode still runs from there are stopped first.
 
 What stays, listed at the end so you can keep or delete it:
 

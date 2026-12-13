@@ -193,6 +193,8 @@ step_build() {
   result FIXED "app build" "$BUNDLE"
 }
 
+# Stops the app and the work tools OpenCode runs from the bundle (jarvis-work); OpenCode starts them again when
+# jarvis-setup reloads it.
 stop_installed_app() {
   if pgrep -f "$INSTALLED/Contents/MacOS/" >/dev/null 2>&1; then
     result INFO "Jar-vis" "quitting the running app to update it"

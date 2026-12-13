@@ -315,11 +315,40 @@ fn rendered(config: &Config, report: &mut SyncReport) -> BTreeMap<String, Vec<u8
         }
         out.insert(rel, bytes);
     }
-    // The memory MCP server, merged by opencode with the user's own opencode.jsonc.
-    if let Some(json) = crate::memory::opencode_config(config) {
+    // Jarvis's MCP servers, merged by opencode with the user's own opencode.jsonc.
+    if let Some(json) = opencode_json(config) {
         out.insert("opencode.json".into(), json);
     }
     out
+}
+
+/// `opencode.json` for OpenCode's global config folder: the memory and work MCP servers. The work tools are denied
+/// to every agent here and allowed in the `jarvis` agent's own permissions. None when there is nothing to register.
+pub fn opencode_json(config: &Config) -> Option<Vec<u8>> {
+    opencode_json_with(config, crate::work::server_binary().as_deref())
+}
+
+pub fn opencode_json_with(config: &Config, work_binary: Option<&Path>) -> Option<Vec<u8>> {
+    let mut servers = serde_json::Map::new();
+    if let Some(memory) = crate::memory::mcp_server(config) {
+        servers.insert(crate::memory::MCP_NAME.into(), memory);
+    }
+    if let Some(bin) = work_binary {
+        servers.insert(
+            crate::work::MCP_NAME.into(),
+            serde_json::json!({ "type": "local", "command": [bin], "codemode": false }),
+        );
+    }
+    if servers.is_empty() {
+        return None;
+    }
+    let mut doc = serde_json::json!({ "$schema": "https://opencode.ai/config.json", "mcp": { "servers": servers } });
+    if work_binary.is_some() {
+        doc["permission"] = serde_json::json!({ format!("{}_*", crate::work::MCP_NAME): "deny" });
+    }
+    let mut text = serde_json::to_string_pretty(&doc).ok()?;
+    text.push('\n');
+    Some(text.into_bytes())
 }
 
 /// Install the personalities and skills into `target` (opencode's global config folder).
@@ -670,5 +699,23 @@ mod tests {
         let wire = format!("{}hello there", attach_prefix(&config));
         assert_eq!(crate::schedule::display_text(&wire), ("hello there".to_string(), false));
         assert!(agent_rules(&config).contains("## Voice rules"));
+    }
+
+    #[test]
+    fn work_tools_are_registered_for_the_jarvis_agent_only() {
+        let config = Config::default();
+        assert!(opencode_json_with(&config, None).is_none(), "nothing to register without memory or the work binary");
+        let bin = Path::new("/opt/jar-vis/jarvis-work");
+        let json: serde_json::Value = serde_json::from_slice(&opencode_json_with(&config, Some(bin)).unwrap()).unwrap();
+        let server = &json["mcp"]["servers"][crate::work::MCP_NAME];
+        assert_eq!(server["type"], "local");
+        assert_eq!(server["command"][0], bin.to_string_lossy().as_ref());
+        assert_eq!(server["codemode"], false);
+        assert_eq!(json["permission"]["jarvis_work_*"], "deny");
+        assert!(json["mcp"]["servers"].get(crate::memory::MCP_NAME).is_none(), "memory is off by default without a data folder");
+
+        let source = bundled::text("agents/jarvis.md").expect("bundled jarvis agent");
+        let front = parse_frontmatter(split_frontmatter(&source).0).unwrap();
+        assert_eq!(front["permission"]["jarvis_work_*"], Value::from("allow"));
     }
 }

@@ -23,6 +23,7 @@ pub mod state;
 pub mod stt;
 pub mod tts;
 pub mod windows;
+pub mod work;
 
 use std::sync::Arc;
 

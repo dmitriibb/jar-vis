@@ -1,6 +1,6 @@
 # Jarvis manages OpenCode work sessions
 
-Date: 2026-12-13. Status: S0 and S1 done on Windows (S0's live OpenChamber check waits for an OpenChamber restart); S2 next.
+Date: 2026-12-13. Status: S0–S2 done on Windows (S0's live OpenChamber check waits for an OpenChamber restart; S2's real-install check waits for the next reinstall); S3 next.
 
 ## 1. Goal
 
@@ -123,6 +123,7 @@ tools, and they run without asking.
 | `read_session` | The last messages of a session (the user's and the agent's), its status, the tool it is running and pending permissions. Long replies are cut to a limit, with a way to read further back. |
 | `start_session` | Create a session in a task folder with an agent (default `build`), a model and a title, and send the first message. |
 | `send_to_session` | Send a message. When the session is busy it waits in the inbox until the current work ends; with `now: true` it reaches the agent mid-work (OpenCode's steer). |
+| | A model name that matches several models picks the shortest id ("luna" → `gpt-6-luna`, not `gpt-6-luna-fast`), then the provider of Jarvis's own model; a remaining tie is an error listing the keys. |
 | `stop_session` | Abort the current turn. |
 | `watch_session` / `unwatch_session` | Start or stop managing an existing session, for example one the user started in OpenChamber. |
 
@@ -217,7 +218,7 @@ A new resizable window (about 960×640), like Settings.
 |---|---|---|
 | S0 | Spike. Turn on OpenChamber's shared service and check live updates both ways. On OpenCode 2.5.1: sessions across folders with status; events for sessions in other folders; tool output in tool events; the session title event and rename call; prompting a busy session; whether MCP servers learn the calling session; whether OpenChamber opens a session by link. | Done 2026-12-13: section 3. Open: OpenChamber live updates after its restart. |
 | S1 | Backend: sessions of all folders, session title and metadata updates, the `session.renamed` event; Jarvis chats created with the chat mark, prefixed when OpenCode names them, older `jarvis`-agent chats marked on connect (`chats.rs`); the panel's dropdown lists only Jarvis chats, without the folder picker. Status tracking and transcript tails moved to S3, where they are used. | Done 2026-12-13: unit tests, `npm run check`, panel preview, and the live test's new chat checks. |
-| S2 | `jarvis-work` MCP binary with the tools of 5.2. `jarvis-setup setup` registers it for the `jarvis` agent only and prefixes existing Jarvis chats; `check` tests it; `uninstall` removes it. INSTALL.md, both install scripts and the doctor updated (AGENTS.md rule). | `check` reports the work tools connected; the agent calls them in a real session. |
+| S2 | `jarvis-work` MCP binary (`work.rs`, `bin/jarvis-work.rs`, rmcp over stdio) with the tools of 5.2. `opencode.json` registers it with `codemode: false` and denies `jarvis_work_*` to every agent; the `jarvis` agent allows it and has a "Work sessions" section. `setup` and `check` report the work tools, `check` reports OpenChamber's shared-service setting; uninstall removes the registration with the other managed files. The installers stop running `jarvis-work` processes before replacing the app. Older Jarvis chats are marked by the app on connect, not by setup. | Done 2026-12-13: unit tests; the tools over stdio; in a scratch OpenCode folder a test agent started, read, messaged and listed a session (link metadata, `from` mark, title, model, agent all right) and `build` did not see the tools. Open: `check` on a real install. |
 | S3 | Work updates and notifications in the app (5.4, 5.5). Read notifications are remembered in the app's settings folder; the data folder does not change. | A session started through Jarvis is linked; when it finishes, Jarvis speaks a summary and the bell counts it. |
 | S4 | Panel header changes and the Work window (5.6, 5.7), developed against `mock.ts` and checked in the preview. The Settings → Sessions attach picker goes; the Work window's "All sessions" replaces it. | All states look right in the preview. |
 | S5 | Agent rules (5.8) and the manual checks: the short examples and the multi-step example by voice, and continuing a managed session in OpenChamber and back. | They work end to end on Windows. |

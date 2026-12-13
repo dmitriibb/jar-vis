@@ -1,0 +1,661 @@
+//! Jarvis manages OpenCode work sessions: the logic behind the `jarvis_work` MCP tools.
+//!
+//! The `jarvis-work` binary serves these tools over stdio; OpenCode starts it and passes the calling session in
+//! each call's `_meta`. Links live in OpenCode's own metadata, so OpenChamber, the app and this server all see the
+//! same state:
+//! - a managed work session carries `{"jarvis": {"managedBy": <Jarvis chat id>}}`;
+//! - each message Jarvis sends carries `{"jarvis": {"from": <Jarvis chat id>}}`.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::backend::opencode::client::Client;
+use crate::backend::opencode::server::{self, Conn};
+
+use crate::backend::{display_title, ModelInfo, ModelRef};
+use crate::chats::with_jarvis;
+use crate::config::{Config, OpencodeCfg};
+
+/// The MCP server's name in OpenCode; its tools are called `jarvis_work_<tool>`.
+pub const MCP_NAME: &str = "jarvis_work";
+/// The binary OpenCode starts for the work tools.
+pub const BIN_NAME: &str = "jarvis-work";
+/// The `_meta` key that carries the calling session in OpenCode's MCP calls.
+pub const CALLER_META: &str = "ai.opencode/sessionID";
+
+const MAX_MESSAGE_CHARS: usize = 3000;
+const MAX_FOLDERS: usize = 300;
+
+// ---- pure helpers -------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Folder {
+    pub name: String,
+    pub path: PathBuf,
+    /// The folder itself is a git repository.
+    pub repository: bool,
+    /// Git repositories directly inside it (a task folder).
+    pub repositories: Vec<String>,
+}
+
+fn is_repo(dir: &Path) -> bool {
+    dir.join(".git").exists()
+}
+
+fn visible_dirs(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            !name.starts_with('.') && name != "node_modules"
+        })
+        .collect();
+    dirs.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    dirs
+}
+
+/// The folders under the projects folder: repositories and task folders holding repositories.
+pub fn scan_folders(projects: &Path, skip: &[PathBuf]) -> Vec<Folder> {
+    visible_dirs(projects)
+        .into_iter()
+        .filter(|d| !skip.iter().any(|s| same_path(s, d)))
+        .take(MAX_FOLDERS)
+        .map(|d| {
+            let repository = is_repo(&d);
+            let repositories = if repository {
+                Vec::new()
+            } else {
+                visible_dirs(&d)
+                    .into_iter()
+                    .filter(|r| is_repo(r))
+                    .filter_map(|r| r.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .collect()
+            };
+            let name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            Folder { name, path: d, repository, repositories }
+        })
+        .collect()
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase();
+    norm(a) == norm(b)
+}
+
+/// A folder named by the agent: an absolute path, or a path under the projects folder. It must exist.
+pub fn resolve_folder(projects: &Path, name: &str) -> Result<PathBuf> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("name a folder: a task folder or repository under the projects folder, or an absolute path");
+    }
+    // A top-level folder, by name in any case; its real name keeps the paths OpenCode shows consistent.
+    if !name.contains(['/', '\\']) {
+        if let Some(d) = visible_dirs(projects)
+            .into_iter()
+            .find(|d| d.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name)))
+        {
+            return Ok(d);
+        }
+    }
+    let given = PathBuf::from(name);
+    let path = if given.is_absolute() { given } else { projects.join(name) };
+    if path.is_dir() {
+        return Ok(path);
+    }
+    bail!("no folder \"{name}\" under {}; call list_folders to see them", projects.display())
+}
+
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// The model the agent asked for: an exact `provider/id`, or a name such as "Luna" or "opus 5". When several
+/// match, the shortest id wins ("luna" picks `gpt-6-luna` over `gpt-6-luna-fast`), then `preferred_provider`.
+pub fn match_model<'a>(models: &'a [ModelInfo], query: &str, preferred_provider: Option<&str>) -> Result<&'a ModelInfo> {
+    let q = query.trim();
+    if let Some(m) = models.iter().find(|m| m.key.eq_ignore_ascii_case(q)) {
+        return Ok(m);
+    }
+    let sq = squash(q);
+    if sq.is_empty() {
+        bail!("name a model");
+    }
+    let id_of = |m: &ModelInfo| squash(m.key.split_once('/').map(|(_, id)| id).unwrap_or_default());
+    let exact: Vec<&ModelInfo> = models.iter().filter(|m| squash(&m.name) == sq || id_of(m) == sq).collect();
+    let mut found: Vec<&ModelInfo> = if exact.is_empty() {
+        models.iter().filter(|m| squash(&m.name).contains(&sq) || squash(&m.key).contains(&sq)).collect()
+    } else {
+        exact
+    };
+    if let Some(shortest) = found.iter().map(|m| id_of(m).len()).min() {
+        found.retain(|m| id_of(m).len() == shortest);
+    }
+    if found.len() > 1 {
+        if let Some(p) = preferred_provider {
+            let same: Vec<&ModelInfo> = found.iter().copied().filter(|m| m.provider == p).collect();
+            if !same.is_empty() {
+                found = same;
+            }
+        }
+    }
+    match found.as_slice() {
+        [one] => Ok(one),
+        [] => bail!("no model matches \"{q}\"; call list_models to see them"),
+        many => {
+            let names: Vec<String> = many.iter().take(12).map(|m| format!("{} ({})", m.key, m.name)).collect();
+            bail!("\"{q}\" matches several models; pass one key exactly: {}", names.join(", "))
+        }
+    }
+}
+
+/// Working, waiting for permission, failed, stopped or idle.
+pub fn status_of(session: &Value, running: bool, waiting: bool) -> &'static str {
+    if waiting {
+        return "waiting for permission";
+    }
+    if running {
+        return "working";
+    }
+    match session.get("outcome").and_then(Value::as_str) {
+        Some("failed") => "failed",
+        Some("interrupted") => "stopped",
+        _ => "idle",
+    }
+}
+
+fn cut(text: &str, max: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(max).collect();
+    format!("{}… [cut, {} characters in all]", head.trim_end(), text.chars().count())
+}
+
+/// A short label for a tool call, from its most telling argument.
+fn tool_label(part: &Value) -> String {
+    let name = part.get("name").and_then(Value::as_str).unwrap_or("tool");
+    let input = part.pointer("/state/input");
+    const KEYS: &[&str] = &["command", "description", "filePath", "file_path", "path", "pattern", "query", "url"];
+    let arg = KEYS
+        .iter()
+        .find_map(|k| input.and_then(|i| i.get(*k)).and_then(Value::as_str))
+        .map(|a| cut(a.lines().next().unwrap_or(a), 120));
+    let status = part.pointer("/state/status").and_then(Value::as_str).unwrap_or_default();
+    let failed = if status == "error" || status == "failed" { " (failed)" } else { "" };
+    match arg {
+        Some(a) => format!("{name}: {a}{failed}"),
+        None => format!("{name}{failed}"),
+    }
+}
+
+/// The last `limit` messages with text or tools, oldest first. `messages` is newest first, as OpenCode lists them.
+/// Each entry says who wrote it: `user` (typed by the user), `jarvis` (sent by a Jarvis chat) or `agent`.
+pub fn format_messages(messages: &[Value], limit: usize) -> Vec<Value> {
+    let mut out = Vec::new();
+    for m in messages {
+        if out.len() >= limit {
+            break;
+        }
+        let time = m.pointer("/time/created").and_then(Value::as_f64).unwrap_or(0.0) as i64;
+        match m.get("type").and_then(Value::as_str) {
+            Some("user") => {
+                let text = m.get("text").and_then(Value::as_str).unwrap_or_default();
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let from = m.pointer("/metadata/jarvis/from").and_then(Value::as_str);
+                let who = if m.pointer("/metadata/jarvis/workUpdate").is_some() {
+                    "work update"
+                } else if from.is_some() {
+                    "jarvis"
+                } else {
+                    "user"
+                };
+                out.push(json!({ "from": who, "time": time, "text": cut(text, MAX_MESSAGE_CHARS) }));
+            }
+            Some("assistant") => {
+                let parts = m.get("content").and_then(Value::as_array).cloned().unwrap_or_default();
+                let text: Vec<&str> = parts
+                    .iter()
+                    .filter(|p| p.get("type").and_then(Value::as_str) == Some("text"))
+                    .filter_map(|p| p.get("text").and_then(Value::as_str))
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                let tools: Vec<String> = parts
+                    .iter()
+                    .filter(|p| p.get("type").and_then(Value::as_str) == Some("tool"))
+                    .map(tool_label)
+                    .collect();
+                let error = m.pointer("/error/message").and_then(Value::as_str);
+                if text.is_empty() && tools.is_empty() && error.is_none() {
+                    continue;
+                }
+                let mut entry = json!({ "from": "agent", "time": time });
+                if !text.is_empty() {
+                    entry["text"] = json!(cut(&text.join("\n\n"), MAX_MESSAGE_CHARS));
+                }
+                if !tools.is_empty() {
+                    entry["tools"] = json!(tools);
+                }
+                if let Some(error) = error {
+                    entry["error"] = json!(error);
+                }
+                out.push(entry);
+            }
+            _ => {}
+        }
+    }
+    out.reverse();
+    out
+}
+
+fn minutes_ago(ms: f64, now_ms: i64) -> i64 {
+    ((now_ms as f64 - ms) / 60_000.0).round().max(0.0) as i64
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// A Jarvis chat, including one from before the chat mark (the `jarvis` agent and no Jarvis metadata).
+fn is_chat(session: &Value) -> bool {
+    session.pointer("/metadata/jarvis/role").and_then(Value::as_str) == Some("chat")
+        || (session.get("agent").and_then(Value::as_str) == Some("jarvis") && session.pointer("/metadata/jarvis").is_none())
+}
+
+fn managed_by(session: &Value) -> Option<&str> {
+    session.pointer("/metadata/jarvis/managedBy").and_then(Value::as_str)
+}
+
+fn model_key(session: &Value) -> Option<String> {
+    let m = session.get("model")?;
+    Some(format!("{}/{}", m.get("providerID")?.as_str()?, m.get("id")?.as_str()?))
+}
+
+// ---- the tools ----------------------------------------------------------------
+
+/// Arguments of `list_sessions`.
+#[derive(Debug, Default, Clone)]
+pub struct ListFilter {
+    /// Part of the folder path, such as a task folder or repository name.
+    pub folder: Option<String>,
+    /// One of the statuses of [`status_of`].
+    pub status: Option<String>,
+    /// Only sessions this Jarvis chat manages.
+    pub mine: bool,
+    pub limit: Option<usize>,
+}
+
+/// Arguments of `start_session`.
+#[derive(Debug, Default, Clone)]
+pub struct StartArgs {
+    pub folder: String,
+    pub prompt: String,
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub title: Option<String>,
+}
+
+pub struct Work {
+    http: reqwest::Client,
+    opencode: OpencodeCfg,
+    projects: PathBuf,
+    data: Option<PathBuf>,
+    /// The provider of Jarvis's own model, preferred when a model name is ambiguous.
+    provider: Option<String>,
+}
+
+impl Work {
+    pub fn new(config: &Config) -> Self {
+        let mut opencode = config.opencode.clone();
+        // The tools run inside OpenCode, so the service is up; never start a second one.
+        opencode.autostart = false;
+        Work {
+            http: reqwest::Client::new(),
+            opencode,
+            projects: config.workspace_dir(),
+            data: config.has_data_dir().then(|| config.data_dir()),
+            provider: ModelRef::parse(&config.opencode.model).map(|m| m.provider_id),
+        }
+    }
+
+    /// Found again on every call: cheap, and right after the service restarts.
+    async fn conn(&self) -> Result<Conn> {
+        Ok(server::discover(&self.http, &self.opencode).await.context("OpenCode is not reachable")?.conn)
+    }
+
+    fn client<'a>(&'a self, conn: &'a Conn) -> Client<'a> {
+        Client { http: &self.http, conn }
+    }
+
+    pub fn list_folders(&self) -> Value {
+        let skip: Vec<PathBuf> = self.data.iter().cloned().collect();
+        let folders = scan_folders(&self.projects, &skip);
+        json!({ "projectsFolder": self.projects, "folders": folders })
+    }
+
+    pub async fn list_models(&self, query: Option<&str>) -> Result<Value> {
+        let conn = self.conn().await?;
+        let models = self.client(&conn).list_models(&self.projects).await?;
+        let q = query.map(squash).filter(|q| !q.is_empty());
+        let list: Vec<Value> = models
+            .iter()
+            .filter(|m| q.as_ref().map_or(true, |q| squash(&m.name).contains(q) || squash(&m.key).contains(q)))
+            .take(80)
+            .map(|m| json!({ "key": m.key, "name": m.name, "thinkingLevels": m.variants }))
+            .collect();
+        Ok(json!({ "models": list }))
+    }
+
+    async fn running_and_waiting(&self, c: &Client<'_>) -> Result<(Vec<String>, Vec<String>)> {
+        let running = c.active_session_ids().await?;
+        let mut waiting = Vec::new();
+        for id in &running {
+            if !c.pending_permissions(id).await.unwrap_or_default().is_empty() {
+                waiting.push(id.clone());
+            }
+        }
+        Ok((running, waiting))
+    }
+
+    pub async fn list_sessions(&self, caller: Option<&str>, filter: &ListFilter) -> Result<Value> {
+        let conn = self.conn().await?;
+        let c = self.client(&conn);
+        let sessions = c.sessions_raw(200).await?;
+        let (running, waiting) = self.running_and_waiting(&c).await?;
+        let chat_titles: std::collections::HashMap<&str, &str> = sessions
+            .iter()
+            .filter(|s| is_chat(s))
+            .filter_map(|s| Some((s.get("id")?.as_str()?, display_title(s.get("title")?.as_str()?))))
+            .collect();
+        let now = now_ms();
+        let folder = filter.folder.as_deref().map(|f| f.to_lowercase().replace('\\', "/"));
+        let limit = filter.limit.unwrap_or(20).clamp(1, 50);
+        let mut out = Vec::new();
+        for s in sessions.iter().filter(|s| !is_chat(s)) {
+            let id = s.get("id").and_then(Value::as_str).unwrap_or_default();
+            let dir = s.pointer("/location/directory").and_then(Value::as_str).unwrap_or_default();
+            if folder.as_ref().is_some_and(|f| !dir.to_lowercase().replace('\\', "/").contains(f.as_str())) {
+                continue;
+            }
+            let status = status_of(s, running.iter().any(|r| r == id), waiting.iter().any(|w| w == id));
+            if filter.status.as_deref().is_some_and(|want| !status.eq_ignore_ascii_case(want.trim())) {
+                continue;
+            }
+            let manager = managed_by(s);
+            if filter.mine && (caller.is_none() || manager != caller) {
+                continue;
+            }
+            let managed = match manager {
+                None => Value::Null,
+                Some(m) if Some(m) == caller => json!("you"),
+                Some(m) => json!(format!("another Jarvis chat: {}", chat_titles.get(m).copied().unwrap_or("untitled"))),
+            };
+            out.push(json!({
+                "id": id,
+                "title": s.get("title").and_then(Value::as_str).unwrap_or_default(),
+                "folder": dir,
+                "agent": s.get("agent"),
+                "model": model_key(s),
+                "status": status,
+                "updatedMinutesAgo": minutes_ago(s.pointer("/time/updated").and_then(Value::as_f64).unwrap_or(0.0), now),
+                "managedBy": managed,
+            }));
+            if out.len() >= limit {
+                break;
+            }
+        }
+        Ok(json!({ "sessions": out }))
+    }
+
+    async fn session(&self, c: &Client<'_>, id: &str) -> Result<Value> {
+        let id = id.trim();
+        c.session_raw(id).await?.ok_or_else(|| anyhow!("no session {id}; call list_sessions to see them"))
+    }
+
+    pub async fn read_session(&self, caller: Option<&str>, id: &str, messages: Option<usize>) -> Result<Value> {
+        let conn = self.conn().await?;
+        let c = self.client(&conn);
+        let session = self.session(&c, id).await?;
+        let id = session.get("id").and_then(Value::as_str).unwrap_or(id).to_string();
+        let limit = messages.unwrap_or(8).clamp(1, 40);
+        // Tool-only and bookkeeping messages are skipped, so fetch more than asked.
+        let raw = c.messages(&id, limit * 4 + 10).await?;
+        let running = c.is_active(&id).await?;
+        let permissions = c.pending_permissions(&id).await.unwrap_or_default();
+        let waiting = !permissions.is_empty();
+        let manager = managed_by(&session);
+        Ok(json!({
+            "id": id,
+            "title": session.get("title").and_then(Value::as_str).unwrap_or_default(),
+            "folder": session.pointer("/location/directory"),
+            "agent": session.get("agent"),
+            "model": model_key(&session),
+            "status": status_of(&session, running, waiting),
+            "managedByYou": manager.is_some() && manager == caller,
+            "pendingPermissions": permissions.iter().map(|p| p.title.clone()).collect::<Vec<_>>(),
+            "messages": format_messages(&raw, limit),
+        }))
+    }
+
+    pub async fn start_session(&self, caller: Option<&str>, args: &StartArgs) -> Result<Value> {
+        let prompt = args.prompt.trim();
+        if prompt.is_empty() {
+            bail!("give the session its first instruction in prompt");
+        }
+        let dir = resolve_folder(&self.projects, &args.folder)?;
+        let agent = args.agent.as_deref().map(str::trim).filter(|a| !a.is_empty()).unwrap_or("build").to_string();
+        let model_query = args.model.clone().filter(|m| !m.trim().is_empty());
+        let title = args.title.clone().filter(|t| !t.trim().is_empty());
+        let conn = self.conn().await?;
+        let c = self.client(&conn);
+        let agents = c.list_agents(&dir).await?;
+        if !agents.iter().any(|a| a == &agent) {
+            bail!("no agent \"{agent}\" in that folder; available: {}", agents.join(", "));
+        }
+        let model = match &model_query {
+            Some(q) => {
+                let models = c.list_models(&dir).await?;
+                let m = match_model(&models, q, self.provider.as_deref())?;
+                Some(ModelRef::parse(&m.key).ok_or_else(|| anyhow!("bad model key {}", m.key))?)
+            }
+            None => None,
+        };
+        let metadata = caller.map(|c| json!({ "jarvis": { "managedBy": c } }));
+        let created = c.create_session(&dir, Some(&agent), model.as_ref(), metadata.as_ref()).await?;
+        if let Some(title) = &title {
+            c.update_session(&created.id, Some(title.trim()), None).await?;
+        }
+        let from = caller.map(|c| json!({ "jarvis": { "from": c } }));
+        c.prompt_with(&created.id, prompt, from.as_ref(), None).await?;
+        Ok(json!({
+            "id": created.id,
+            "folder": dir,
+            "agent": agent,
+            "model": model.map(|m| m.key()),
+            "title": title,
+            "started": true,
+            "note": if caller.is_some() {
+                "You manage this session; a work update arrives when it finishes."
+            } else {
+                "Started, but not linked: the calling session is unknown."
+            },
+        }))
+    }
+
+    pub async fn send(&self, caller: Option<&str>, id: &str, text: &str, now: bool) -> Result<Value> {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            bail!("the message is empty");
+        }
+        let conn = self.conn().await?;
+        let c = self.client(&conn);
+        let session = self.session(&c, id).await?;
+        let id = session.get("id").and_then(Value::as_str).unwrap_or(id).to_string();
+        if is_chat(&session) || caller == Some(id.as_str()) {
+            bail!("{id} is a Jarvis chat, not a work session");
+        }
+        if let Some(me) = caller.filter(|me| managed_by(&session) != Some(*me)) {
+            let metadata = with_jarvis(session.get("metadata").unwrap_or(&Value::Null), &json!({ "managedBy": me }));
+            c.update_session(&id, None, Some(&metadata)).await?;
+        }
+        let busy = c.is_active(&id).await?;
+        let from = caller.map(|c| json!({ "jarvis": { "from": c } }));
+        let delivery = if now { "steer" } else { "queue" };
+        c.prompt_with(&id, &text, from.as_ref(), Some(delivery)).await?;
+        let note = match (busy, now) {
+            (false, _) => "The session started working on it.",
+            (true, false) => "The session is busy; the message waits until its current work ends.",
+            (true, true) => "The session is busy; the message reaches it before its next step.",
+        };
+        Ok(json!({ "id": id, "sent": true, "note": note }))
+    }
+
+    pub async fn stop(&self, id: &str) -> Result<Value> {
+        let conn = self.conn().await?;
+        let c = self.client(&conn);
+        let session = self.session(&c, id).await?;
+        let id = session.get("id").and_then(Value::as_str).unwrap_or(id);
+        let was_running = c.is_active(id).await?;
+        if was_running {
+            c.interrupt(id).await?;
+        }
+        Ok(json!({ "id": id, "stopped": was_running, "note": if was_running { "Stopped." } else { "It was not working." } }))
+    }
+
+    /// Start (`on`) or stop managing a session.
+    pub async fn watch(&self, caller: Option<&str>, id: &str, on: bool) -> Result<Value> {
+        let Some(me) = caller else {
+            bail!("the calling session is unknown, so it cannot manage sessions");
+        };
+        let conn = self.conn().await?;
+        let c = self.client(&conn);
+        let session = self.session(&c, id).await?;
+        let id = session.get("id").and_then(Value::as_str).unwrap_or(id);
+        if is_chat(&session) || id == me {
+            bail!("{id} is a Jarvis chat, not a work session");
+        }
+        let patch = if on { json!({ "managedBy": me }) } else { json!({ "managedBy": null }) };
+        let metadata = with_jarvis(session.get("metadata").unwrap_or(&Value::Null), &patch);
+        c.update_session(id, None, Some(&metadata)).await?;
+        Ok(json!({ "id": id, "managedByYou": on }))
+    }
+}
+
+/// The `jarvis-work` binary next to the running executable (the app or `jarvis-setup`), preferring the installed
+/// copy, so OpenCode never holds a build output open while it is being rebuilt.
+pub fn server_binary() -> Option<PathBuf> {
+    let exe = format!("{BIN_NAME}{}", std::env::consts::EXE_SUFFIX);
+    let installed = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Jar-vis").join(&exe))
+    } else if cfg!(target_os = "macos") {
+        Some(PathBuf::from("/Applications/Jar-vis.app/Contents/MacOS").join(&exe))
+    } else {
+        None
+    };
+    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(&exe)));
+    installed.into_iter().chain(beside).find(|p| p.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(key: &str, name: &str) -> ModelInfo {
+        ModelInfo { key: key.into(), name: name.into(), provider: key.split('/').next().unwrap().into(), variants: vec![] }
+    }
+
+    #[test]
+    fn finds_repositories_and_task_folders() {
+        let root = std::env::temp_dir().join(format!("jarvis-work-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for d in ["order-service/.git", "bug-123/billing-service/.git", "bug-123/order-service/.git", "bug-123/notes", ".hidden", "empty", "data"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let folders = scan_folders(&root, &[root.join("data")]);
+        let names: Vec<_> = folders.iter().map(|f| (f.name.as_str(), f.repository, f.repositories.clone())).collect();
+        assert_eq!(
+            names,
+            vec![
+                ("bug-123", false, vec!["billing-service".to_string(), "order-service".to_string()]),
+                ("empty", false, vec![]),
+                ("order-service", true, vec![]),
+            ]
+        );
+        assert_eq!(resolve_folder(&root, "BUG-123").unwrap(), root.join("bug-123"));
+        assert_eq!(resolve_folder(&root, "bug-123/billing-service").unwrap(), root.join("bug-123/billing-service"));
+        assert!(resolve_folder(&root, "missing").is_err());
+        assert!(resolve_folder(&root, " ").is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn matches_models_by_key_or_name() {
+        let models = vec![
+            model("openai/gpt-6-luna", "GPT-6 Luna"),
+            model("openai/gpt-6-luna-fast", "GPT-6 Luna Fast"),
+            model("openai/gpt-5.6-luna", "GPT-5.6 Luna"),
+            model("anthropic/claude-opus-5-5", "Claude Opus 5.5"),
+            model("openrouter/anthropic/claude-opus-5-5", "Claude Opus 5.5"),
+            model("anthropic/claude-sonnet-5-5", "Claude Sonnet 5.5"),
+            model("github-copilot/claude-opus-5-5", "Claude Opus 5.5"),
+        ];
+        assert_eq!(match_model(&models, "luna", None).unwrap().key, "openai/gpt-6-luna");
+        assert_eq!(match_model(&models, "Luna fast", None).unwrap().key, "openai/gpt-6-luna-fast");
+        assert_eq!(match_model(&models, "Sonnet", None).unwrap().key, "anthropic/claude-sonnet-5-5");
+        assert_eq!(match_model(&models, "anthropic/claude-opus-5-5", None).unwrap().key, "anthropic/claude-opus-5-5");
+        let err = match_model(&models, "opus", None).unwrap_err().to_string();
+        assert!(err.contains("several") && err.contains("github-copilot/claude-opus-5-5"), "{err}");
+        assert!(!err.contains("openrouter"), "a longer id is not a tie: {err}");
+        assert_eq!(match_model(&models, "opus", Some("anthropic")).unwrap().key, "anthropic/claude-opus-5-5");
+        assert!(match_model(&models, "gemini", None).is_err());
+        assert!(match_model(&models, "  ", None).is_err());
+    }
+
+    #[test]
+    fn statuses() {
+        assert_eq!(status_of(&json!({}), true, true), "waiting for permission");
+        assert_eq!(status_of(&json!({"outcome": "failed"}), true, false), "working");
+        assert_eq!(status_of(&json!({"outcome": "failed"}), false, false), "failed");
+        assert_eq!(status_of(&json!({"outcome": "interrupted"}), false, false), "stopped");
+        assert_eq!(status_of(&json!({"outcome": "succeeded"}), false, false), "idle");
+        assert_eq!(status_of(&json!({}), false, false), "idle");
+    }
+
+    #[test]
+    fn formats_messages_oldest_first_with_authors_and_tools() {
+        let long = "x".repeat(MAX_MESSAGE_CHARS + 10);
+        let messages = vec![
+            json!({"type":"idle","outcome":"succeeded","time":{"created":6}}),
+            json!({"type":"assistant","time":{"created":5},"content":[{"type":"text","text":"Saved docs.md."}]}),
+            json!({"type":"assistant","time":{"created":4},"content":[{"type":"reasoning","text":"hm"},
+                {"type":"tool","name":"write","state":{"status":"completed","input":{"filePath":"docs.md"}}},
+                {"type":"tool","name":"bash","state":{"status":"error","input":{"command":"npm test\nmore"}}}]}),
+            json!({"type":"user","time":{"created":3},"text":"save it","metadata":{"jarvis":{"from":"ses_chat"}}}),
+            json!({"type":"user","time":{"created":2},"text":long}),
+            json!({"type":"assistant","time":{"created":1},"content":[],"error":{"message":"rate limited"}}),
+        ];
+        let out = format_messages(&messages, 10);
+        assert_eq!(out.len(), 5);
+        assert_eq!(out[0], json!({"from":"agent","time":1,"error":"rate limited"}));
+        assert_eq!(out[1]["from"], "user");
+        assert!(out[1]["text"].as_str().unwrap().contains("[cut,"));
+        assert_eq!(out[2], json!({"from":"jarvis","time":3,"text":"save it"}));
+        assert_eq!(out[3]["tools"], json!(["write: docs.md", "bash: npm test (failed)"]));
+        assert_eq!(out[4]["text"], "Saved docs.md.");
+        let last_two = format_messages(&messages, 2);
+        assert_eq!(last_two.len(), 2);
+        assert_eq!(last_two[1]["text"], "Saved docs.md.");
+    }
+}

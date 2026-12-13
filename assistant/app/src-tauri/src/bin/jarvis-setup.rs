@@ -35,7 +35,7 @@ use jar_vis_lib::backend::AgentBackend;
 use jar_vis_lib::config::{self, Config};
 use jar_vis_lib::memory::{self, Status};
 use jar_vis_lib::models::ModelManager;
-use jar_vis_lib::{datadir, notes_sync, personas};
+use jar_vis_lib::{datadir, notes_sync, personas, work};
 
 const USAGE: &str = "usage:
   jarvis-setup setup [--data-dir <folder>] [--projects-dir <folder>] [--no-memory]
@@ -270,7 +270,7 @@ fn setup(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
         }
     }
 
-    println!("\n[opencode] Agents, skills and memory tools in OpenCode's global config");
+    println!("\n[opencode] Agents, skills, memory and work tools in OpenCode's global config");
     let target = opencode_config_dir();
     match personas::sync(&cfg, &target) {
         Ok(sync) => {
@@ -289,6 +289,12 @@ fn setup(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
                 (true, true) => report.ok("memory tools", "jarvis_memory registered"),
                 (true, false) => report.info("memory tools", "registered once memory runs (re-run, or Jar-vis does it when memory starts)"),
                 (false, _) => report.info("memory tools", "memory is off"),
+            }
+            let work_registered = std::fs::read_to_string(target.join("opencode.json")).is_ok_and(|t| t.contains(work::MCP_NAME));
+            match (work::server_binary(), work_registered) {
+                (Some(bin), true) => report.ok("work tools", format!("{} registered ({})", work::MCP_NAME, shown(&bin))),
+                (None, _) => report.action("work tools", "jarvis-work is not installed next to Jar-vis; run the installer"),
+                (Some(_), false) => report.action("work tools", "not registered; re-run: jarvis-setup setup"),
             }
         }
         Err(e) => report.action("agents and skills", format!("{e:#}")),
@@ -474,21 +480,20 @@ async fn check_opencode(cfg: &Config, memory_running: bool, report: &mut Report)
                 ),
                 Err(e) => report.action("agent", format!("{e:#}")),
             }
-            if cfg.memory.enabled {
-                // Right after OpenCode reloads, the server shows "pending" while it connects.
-                let mut listed = backend.list_mcp(&dir).await;
-                for _ in 0..8 {
-                    let pending = listed
-                        .as_ref()
-                        .is_ok_and(|s| s.iter().any(|(name, state)| name == "jarvis_memory" && state == "pending"));
-                    if !pending {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                    listed = backend.list_mcp(&dir).await;
+            // Right after OpenCode reloads, a server shows "pending" while it connects.
+            let ours = |name: &str| name == memory::MCP_NAME || name == work::MCP_NAME;
+            let mut listed = backend.list_mcp(&dir).await;
+            for _ in 0..8 {
+                let pending = listed.as_ref().is_ok_and(|s| s.iter().any(|(name, state)| ours(name) && state == "pending"));
+                if !pending {
+                    break;
                 }
-                match listed {
-                    Ok(servers) => match servers.iter().find(|(name, _)| name == "jarvis_memory") {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                listed = backend.list_mcp(&dir).await;
+            }
+            if cfg.memory.enabled {
+                match &listed {
+                    Ok(servers) => match servers.iter().find(|(name, _)| name == memory::MCP_NAME) {
                         // OpenCode keeps saying "connected" for a while after the service stops.
                         Some((_, state)) if state == "connected" && !memory_running => {
                             report.info("memory tools", "jarvis_memory registered; it works again once memory runs")
@@ -500,8 +505,43 @@ async fn check_opencode(cfg: &Config, memory_running: bool, report: &mut Report)
                     Err(e) => report.action("memory tools", format!("{e:#}")),
                 }
             }
+            check_openchamber(report);
+            match &listed {
+                Ok(servers) => match servers.iter().find(|(name, _)| name == work::MCP_NAME) {
+                    Some((_, state)) if state == "connected" => report.ok("work tools", "jarvis_work connected"),
+                    Some((_, state)) => report.action("work tools", format!("jarvis_work is {state}; run: jarvis-setup setup")),
+                    None if work::server_binary().is_none() => {
+                        report.action("work tools", "jarvis-work is not installed next to Jar-vis; run the installer")
+                    }
+                    None => report.action("work tools", "jarvis_work is not registered; run: jarvis-setup setup"),
+                },
+                Err(e) => report.action("work tools", format!("{e:#}")),
+            }
         }
         Err(e) => report.action("OpenCode", format!("{e:#}; install OpenCode 2.x and run: opencode auth login")),
+    }
+}
+
+/// OpenChamber shows Jarvis's work live only when it uses the same OpenCode service. Reported, never changed:
+/// it is the user's own app.
+fn check_openchamber(report: &mut Report) {
+    let Some(home) = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()) else { return };
+    let settings = home.join(".config").join("openchamber").join("settings.json");
+    let Ok(text) = std::fs::read_to_string(&settings) else { return };
+    let shared = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|v| v.get("useGlobalOpenCodeService").and_then(serde_json::Value::as_bool))
+        .unwrap_or(false);
+    if shared {
+        report.ok("OpenChamber", "uses the shared OpenCode service, so Jarvis's work shows live there");
+    } else {
+        report.info(
+            "OpenChamber",
+            format!(
+                "runs its own OpenCode server; to see Jarvis's work live, set \"useGlobalOpenCodeService\": true in {} and restart OpenChamber",
+                shown(&settings)
+            ),
+        );
     }
 }
 

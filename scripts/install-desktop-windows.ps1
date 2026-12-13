@@ -337,7 +337,16 @@ function Stop-InstalledApp {
         Write-Result 'ACTION NEEDED' 'Jar-vis' "another copy is running ($($other[0].Path)); quit it and re-run"
         return $false
     }
+    Stop-WorkTools
     return $true
+}
+
+# OpenCode keeps the work tools (jarvis-work.exe) running, which would lock the file the installer replaces.
+# They hold no state; OpenCode starts them again when jarvis-setup reloads it.
+function Stop-WorkTools {
+    $work = @(Get-Process jarvis-work -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase) })
+    foreach ($p in $work) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; $p.WaitForExit(5000) | Out-Null }
+    if ($work.Count -gt 0) { Write-Result INFO 'work tools' "stopped $($work.Count) running jarvis-work process(es) for the update" }
 }
 
 function Step-Install {

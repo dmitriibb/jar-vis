@@ -501,28 +501,20 @@ pub fn restore(config: &Config, file: &Path) -> Result<Restored> {
 
 // ---- opencode registration ------------------------------------------------------
 
-/// `opencode.json` for opencode's global config folder: only the memory MCP
-/// server, in opencode v2 form. opencode merges it with the user's own
-/// `opencode.jsonc`. Direct tools (`codemode: false`) are easier for a fast
-/// voice model than code mode. None until memory has its secrets.
-pub fn opencode_config(config: &Config) -> Option<Vec<u8>> {
+/// The memory MCP server's entry for OpenCode's config, in OpenCode v2 form. Direct tools (`codemode: false`)
+/// are easier for a fast voice model than code mode. None until memory has its secrets.
+pub fn mcp_server(config: &Config) -> Option<serde_json::Value> {
     if !config.memory.enabled || !config.has_data_dir() {
         return None;
     }
     let secrets = read_secrets(config)?;
-    let doc = serde_json::json!({
-        "$schema": "https://opencode.ai/config.json",
-        "mcp": {"servers": {MCP_NAME: {
-            "type": "remote",
-            "url": format!("http://127.0.0.1:{}/memory/mcp", secrets.port),
-            "headers": {"Authorization": format!("Bearer {}", secrets.token)},
-            "oauth": false,
-            "codemode": false
-        }}}
-    });
-    let mut text = serde_json::to_string_pretty(&doc).ok()?;
-    text.push('\n');
-    Some(text.into_bytes())
+    Some(serde_json::json!({
+        "type": "remote",
+        "url": format!("http://127.0.0.1:{}/memory/mcp", secrets.port),
+        "headers": {"Authorization": format!("Bearer {}", secrets.token)},
+        "oauth": false,
+        "codemode": false
+    }))
 }
 
 // ---- viewer (Settings → Memory) ---------------------------------------------
@@ -612,7 +604,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("jarvis-memory-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let cfg = config(&dir);
-        assert!(opencode_config(&cfg).is_none(), "nothing to register before the secrets exist");
+        assert!(mcp_server(&cfg).is_none(), "nothing to register before the secrets exist");
         let first = ensure_files(&cfg).unwrap();
         let second = ensure_files(&cfg).unwrap();
         assert_eq!(first.token, second.token);
@@ -622,15 +614,14 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p.compose).unwrap(), COMPOSE);
         assert!(p.db.join("postgres").is_dir() && p.backups.is_dir());
 
-        let json: serde_json::Value = serde_json::from_slice(&opencode_config(&cfg).unwrap()).unwrap();
-        let server = &json["mcp"]["servers"][MCP_NAME];
+        let server = mcp_server(&cfg).unwrap();
         assert_eq!(server["url"], format!("http://127.0.0.1:{DEFAULT_PORT}/memory/mcp"));
         assert_eq!(server["headers"]["Authorization"], format!("Bearer {}", first.token));
         assert_eq!(server["codemode"], false);
 
         let mut off = cfg.clone();
         off.memory.enabled = false;
-        assert!(opencode_config(&off).is_none());
+        assert!(mcp_server(&off).is_none());
         assert_eq!(status(&off), Status::Off);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -711,7 +702,7 @@ pub async fn supervise(app: std::sync::Arc<crate::app::App>) {
         if status.is_running() {
             // Register (or update) the MCP server when the file on disk differs.
             let target = crate::backend::opencode::server::opencode_config_dir().join("opencode.json");
-            if opencode_config(&cfg).is_some_and(|want| std::fs::read(&target).ok() != Some(want)) {
+            if crate::personas::opencode_json(&cfg).is_some_and(|want| std::fs::read(&target).ok() != Some(want)) {
                 app.send(crate::orchestrator::Event::ResyncPersonas);
             }
             // Keep the notes folder searchable through search_memory.
