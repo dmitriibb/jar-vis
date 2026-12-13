@@ -17,7 +17,7 @@ pub const PANEL: &str = "panel";
 pub const SETTINGS: &str = "settings";
 const TRAY: &str = "main";
 
-const PET_SIZE: (f64, f64) = (190.0, 210.0);
+const PET_SIZE: (f64, f64) = (190.0, 172.0);
 const PANEL_SIZE: (f64, f64) = (390.0, 440.0);
 const MARGIN: i32 = 24;
 

@@ -245,8 +245,8 @@
   }
   .pet {
     position: relative;
-    width: 128px;
-    height: 128px;
+    width: 90px;
+    height: 90px;
     cursor: grab;
     flex: none;
     user-select: none;
@@ -256,17 +256,17 @@
   }
   .badge {
     position: absolute;
-    left: 6px;
-    bottom: 4px;
-    font-size: 15px;
+    left: 2px;
+    bottom: 2px;
+    font-size: 12px;
     filter: drop-shadow(0 1px 2px #000);
   }
   .mic {
     position: absolute;
-    right: 0;
-    top: 0;
-    width: 34px;
-    height: 34px;
+    right: -6px;
+    top: -4px;
+    width: 26px;
+    height: 26px;
     display: grid;
     place-items: center;
     border-radius: 50%;
@@ -275,8 +275,8 @@
     animation: mic-pulse 1s ease-in-out infinite;
   }
   .mic svg {
-    width: 20px;
-    height: 20px;
+    width: 15px;
+    height: 15px;
     fill: none;
     stroke: #fff;
     stroke-width: 2;
@@ -284,10 +284,10 @@
   }
   .talk-button {
     position: absolute;
-    right: 0;
-    bottom: 0;
-    width: 38px;
-    height: 38px;
+    right: -6px;
+    bottom: -4px;
+    width: 30px;
+    height: 30px;
     display: grid;
     place-items: center;
     border: 1px solid rgba(255, 255, 255, 0.55);
@@ -298,8 +298,8 @@
   }
   .talk-button.recording { background: #dc2626; }
   .talk-button svg {
-    width: 23px;
-    height: 23px;
+    width: 18px;
+    height: 18px;
     fill: none;
     stroke: currentColor;
     stroke-width: 2;
