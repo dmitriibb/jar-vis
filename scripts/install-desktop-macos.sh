@@ -181,11 +181,9 @@ step_build() {
       echo "  npm ci..."
       npm ci --no-audit --no-fund
     fi
-    echo "  building the frontend..."
-    npm run build
-    echo "  building the app and jarvis-setup (about 10 minutes the first time)..."
-    (cd "$TAURI_DIR" && cargo build --release --bins)
-    echo "  packaging the app..."
+    # tauri build builds the frontend, the app and jarvis-setup, then the bundle, in one compile.
+    # (A separate `cargo build` first compiled the app twice: tauri builds with other settings.)
+    echo "  building the app and jarvis-setup, then the bundle (about 10 minutes the first time)..."
     npx tauri build --bundles app
   ) 2>&1 | sed 's/^/  /'
   if [ "${PIPESTATUS[0]}" -ne 0 ] || [ ! -d "$BUNDLE" ]; then

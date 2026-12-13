@@ -292,14 +292,18 @@ function Step-Build {
             Write-Host '  npm ci...' -ForegroundColor Gray
             Invoke-Native 'npm ci' { npm ci --no-audit --no-fund }
         }
-        Write-Host '  building the frontend...' -ForegroundColor Gray
-        Invoke-Native 'npm run build' { npm run build }
         # Cargo 1.100 no longer creates deps before build scripts run; sherpa-rs-sys copies DLLs there.
         New-Item -ItemType Directory -Force (Join-Path $ReleaseDir 'deps') | Out-Null
-        Write-Host '  building the app and jarvis-setup (about 10 minutes the first time)...' -ForegroundColor Gray
-        Push-Location $TauriDir
-        try { Invoke-Native 'cargo build' { cargo build --release --bins } } finally { Pop-Location }
-        Write-Host '  packaging the installer...' -ForegroundColor Gray
+        # The installer bundles sherpa-onnx's DLLs from target\release, and tauri build checks they exist
+        # before it compiles. Only the first build lacks them; it compiles once more to put them there.
+        if (-not (Test-Path (Join-Path $ReleaseDir 'sherpa-onnx-c-api.dll'))) {
+            Write-Host '  first build: compiling the speech libraries...' -ForegroundColor Gray
+            Push-Location $TauriDir
+            try { Invoke-Native 'cargo build' { cargo build --release --bins } } finally { Pop-Location }
+        }
+        # tauri build builds the frontend, the app and jarvis-setup, then the installer, in one compile.
+        # (A separate `cargo build` every time compiled the app twice: tauri builds with other settings.)
+        Write-Host '  building the app and jarvis-setup, then the installer (about 10 minutes the first time)...' -ForegroundColor Gray
         Invoke-Native 'tauri build' { npx tauri build --bundles nsis --config src-tauri/bundle.windows.json }
     } catch {
         Write-Result 'ACTION NEEDED' 'app build' "$($_.Exception.Message). Fix the error above and re-run"

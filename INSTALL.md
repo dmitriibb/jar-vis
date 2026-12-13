@@ -57,8 +57,8 @@ something; the line says what) or `INFO`. The exit code is 1 when anything needs
      Visual Studio, Docker Desktop and OpenCode.
    - macOS: Apple Silicon, Xcode command-line tools, Homebrew, Rust, Node.js 22+, CMake, Docker Desktop, OpenCode 2.x.
      Missing tools are installed with Homebrew, except the Xcode tools, Homebrew itself, Docker Desktop and OpenCode.
-2. **Build.** `npm ci`, the frontend, then `cargo build --release --bins` (the app and `jarvis-setup`), then the
-   installer (Windows NSIS) or app bundle (macOS). Skipped when the build is newer than the sources.
+2. **Build.** `npm ci`, then `tauri build`, which builds the frontend, the app and `jarvis-setup` in one compile, then
+   the installer (Windows NSIS) or app bundle (macOS). Skipped when the build is newer than the sources.
 3. **Install.**
    - Windows: the installer runs silently for this user into `%LOCALAPPDATA%\Jar-vis`.
    - macOS: the app is copied to `/Applications/Jar-vis.app` and signed ad hoc.
