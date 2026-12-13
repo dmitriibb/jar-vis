@@ -6,6 +6,7 @@
   import KeyRecorder from "./KeyRecorder.svelte";
   import ModelList from "./ModelList.svelte";
   import Sessions from "./Sessions.svelte";
+  import Memory from "./Memory.svelte";
   import Wizard from "./Wizard.svelte";
 
   const TABS = [
@@ -15,6 +16,7 @@
     ["opencode", "OpenCode"],
     ["persona", "Personality & pet"],
     ["sessions", "Sessions"],
+    ["memory", "Memory"],
     ["advanced", "Advanced"],
   ] as const;
 
@@ -402,6 +404,8 @@
         </div>
       {:else if tab === "sessions"}
         <Sessions {snap} />
+      {:else if tab === "memory"}
+        <Memory {memory} enabled={config.memory.enabled} />
       {:else if tab === "advanced"}
         <h2>Advanced</h2>
         <label class="field">

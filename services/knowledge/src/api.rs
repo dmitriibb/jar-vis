@@ -86,6 +86,9 @@ pub fn router(store: Store, token: &str) -> anyhow::Result<Router> {
         .route("/v1/documents/{id}/sections", get(sections))
         .route("/v1/documents/{id}/original", get(original))
         .route("/v1/jobs/{id}", get(job))
+        .route("/v1/memory", get(memory_list))
+        .route("/v1/memory/search", post(memory_search))
+        .route("/v1/memory/forget", post(memory_forget))
         .route("/v1/notes", get(notes).post(put_note))
         .route("/v1/notes/delete", post(delete_note))
         .route("/v1/search", post(search))
@@ -147,7 +150,7 @@ async fn capabilities(State(app): State<App>) -> Result<Json<serde_json::Value>,
         .map_err(anyhow::Error::from)?;
     Ok(Json(
         json!({"api_version":1,"service":"jarvis-knowledge","single_owner":true,
-        "keyword_search":true,"semantic_search":false,"memory":true,"mcp":true,"notes":true,
+        "keyword_search":true,"semantic_search":false,"memory":true,"mcp":true,"notes":true,"memory_api":true,
         "memory_search": if app.store.embedder.get().is_some() {"hybrid"} else {"keyword"},
         "generation":false,"formats":["txt","md","pdf"],"ocr":false,"max_upload_bytes":MAX_UPLOAD}),
     ))
@@ -231,6 +234,54 @@ async fn delete_note(
     crate::notes::validate_name(&note.file).map_err(bad)?;
     let deleted = app.store.delete_note(&note.file).await?;
     Ok(Json(json!({"deleted": deleted})))
+}
+
+// The memory viewer in Jarvis Desktop's settings. Agents use /memory/mcp instead.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemoryListQuery {
+    tag: Option<String>,
+}
+async fn memory_list(
+    State(app): State<App>,
+    Query(query): Query<MemoryListQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let facts = app.store.list_memory(query.tag.as_deref()).await?;
+    let total = app.store.count_facts().await?;
+    Ok(Json(json!({"facts": facts, "total": total})))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemorySearch {
+    query: String,
+    limit: Option<i64>,
+}
+async fn memory_search(
+    State(app): State<App>,
+    Json(search): Json<MemorySearch>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let query = search.query.trim();
+    let limit = search.limit.unwrap_or(20);
+    if query.is_empty() || query.len() > 500 || !(1..=20).contains(&limit) {
+        return Err(bad("query must contain 1–500 bytes and limit be between 1 and 20"));
+    }
+    let facts = app.store.search_memory(query, limit, None).await?;
+    Ok(Json(json!({"facts": facts})))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemoryKey {
+    key: String,
+}
+async fn memory_forget(
+    State(app): State<App>,
+    Json(fact): Json<MemoryKey>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if fact.key.trim().is_empty() || fact.key.len() > 200 {
+        return Err(bad("key must contain 1–200 bytes"));
+    }
+    let forgotten = app.store.forget_key(&fact.key).await?;
+    Ok(Json(json!({"forgotten": forgotten})))
 }
 
 async fn documents(State(app): State<App>) -> Result<Json<Vec<crate::store::Document>>, ApiError> {

@@ -1,9 +1,17 @@
 # Debian 13: the prebuilt ONNX runtime (memory embeddings) needs glibc 2.38+.
 FROM rust:1.96-trixie AS build
+# Docker Desktop's VM often has 2 GB of memory and many CPUs; one rustc per CPU
+# runs it out of memory and the build stalls. Raise with --build-arg JOBS=8.
+ARG JOBS=2
 WORKDIR /src
 COPY services/knowledge/ ./
-RUN cargo build --release --locked
+# The cache mounts keep downloaded and compiled crates between builds, so a
+# change to the service recompiles only the service itself.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --release --locked --jobs "$JOBS" \
+    && cp target/release/jarvis-knowledge /usr/local/bin/jarvis-knowledge
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
-COPY --from=build /src/target/release/jarvis-knowledge /usr/local/bin/
+COPY --from=build /usr/local/bin/jarvis-knowledge /usr/local/bin/
 CMD ["jarvis-knowledge", "serve"]

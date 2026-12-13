@@ -154,6 +154,20 @@ export type MemoryStatus =
   | { state: "running"; search: "hybrid" | "keyword" }
   | { state: "error"; detail: string };
 
+/** A remembered fact, as Settings → Memory lists it. */
+export interface Fact {
+  key: string;
+  text: string;
+  tags: string[];
+  updatedAt: string;
+}
+
+export interface Facts {
+  facts: Fact[];
+  /** All facts in memory; null for a search. */
+  total: number | null;
+}
+
 export interface ModelStatus {
   id: string;
   kind: "stt" | "tts";

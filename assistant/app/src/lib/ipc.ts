@@ -7,6 +7,7 @@ import type {
   Config,
   ConnectionInfo,
   DownloadProgress,
+  Facts,
   MemoryStatus,
   ModelStatus,
   OpenTarget,
@@ -74,6 +75,8 @@ export const api = {
   openPath: (what: "logs" | "config" | "data" | "memory") => invoke<void>("open_path", { what }),
   memoryStatus: () => invoke<MemoryStatus>("memory_status"),
   restartMemory: () => invoke<void>("restart_memory"),
+  memoryFacts: (query: string) => invoke<Facts>("memory_facts", { query }),
+  memoryForget: (key: string) => invoke<boolean>("memory_forget", { key }),
 
   connectionTest: () => invoke<ConnectionInfo>("connection_test"),
   wizardInfo: () => invoke<WizardInfo>("wizard_info"),

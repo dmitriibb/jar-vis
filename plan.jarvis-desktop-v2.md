@@ -107,6 +107,10 @@ install script waits for P7.
 - **Uninstall:** `scripts/uninstall-desktop-{windows.ps1,macos.sh}` quit the app, run `jarvis-setup uninstall` (a
   last memory backup, the containers removed, Jar-vis's unchanged files taken out of OpenCode's config) and remove
   the app; the data folder and settings stay. Checked on Windows, including a re-run and a reinstall afterwards.
+- **Memory viewer:** Settings → Memory lists the facts, searches them like the agent does (by meaning and words) and
+  forgets one after a confirmation. The service has plain `/v1/memory` endpoints for it (`memory_api` capability);
+  an older service image gets "run the installer again". The image build is limited to two compile jobs (Docker
+  Desktop's 2 GB VM stalled with one per CPU) and keeps compiled crates in a BuildKit cache.
 - **P3 open:** check the memory on/off switch, Move to… with memory running, and the Docker-stopped fallback by hand;
   the bind-mount check on the Mac (P7).
 

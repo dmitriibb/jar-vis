@@ -245,3 +245,74 @@ async fn notes_are_searchable_and_follow_changes() {
     admin.execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str()).await.unwrap();
     admin.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requires the development PostgreSQL container and downloads the embedding model once"]
+async fn memory_api_lists_searches_and_forgets() {
+    if let Err(error) = dotenvy::from_path(".env") {
+        assert!(error.not_found(), "Could not load .env");
+    }
+    let admin_url = std::env::var("JARVIS_KNOWLEDGE_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("JARVIS_KNOWLEDGE_DATABASE_URL"))
+        .unwrap_or_else(|_| "postgres://jarvis:jarvis-dev-only@127.0.0.1:55432/jarvis_knowledge".into());
+    let admin = PgPoolOptions::new().max_connections(2).connect(&admin_url).await.expect("start docker compose up -d --wait first");
+    let name = format!("jarvis_test_{}", Uuid::new_v4().simple());
+    admin.execute(format!("CREATE DATABASE {name}").as_str()).await.unwrap();
+    let mut url = reqwest::Url::parse(&admin_url).unwrap();
+    url.set_path(&name);
+    let temporary = tempfile::tempdir().unwrap();
+    let dir = std::env::var("JARVIS_KNOWLEDGE_EMBED_DIR").map(PathBuf::from).unwrap_or_else(|_| ".data/embed".into());
+    let embedder = tokio::task::spawn_blocking(move || Embedder::load(dir)).await.unwrap().unwrap();
+    let store = Store::connect(url.as_str(), temporary.path().into()).await.unwrap();
+    store.embedder.set(embedder).ok().unwrap();
+    store.remember_tagged("billing-owner", "Team Atlas owns the billing-service.", &["team".into()], "test").await.unwrap();
+    store.remember("standup", "The daily standup is at 09:30.", "test").await.unwrap();
+
+    let router = api::router(store.clone(), TOKEN).unwrap();
+    let call = |method: &str, uri: &str, body: Value| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("Authorization", format!("Bearer {TOKEN}"))
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let json_of = |response: axum::response::Response| async move {
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 100_000).await.unwrap()).unwrap()
+    };
+
+    // All facts, newest first, with the total; a tag narrows the list.
+    let list = json_of(router.clone().oneshot(call("GET", "/v1/memory", Value::Null)).await.unwrap()).await;
+    assert_eq!(list["total"], 2);
+    assert_eq!(list["facts"][0]["key"], "standup");
+    let tagged = json_of(router.clone().oneshot(call("GET", "/v1/memory?tag=team", Value::Null)).await.unwrap()).await;
+    assert_eq!(tagged["facts"].as_array().unwrap().len(), 1);
+    assert_eq!(tagged["facts"][0]["tags"][0], "team");
+
+    // Search by meaning, as the agent does.
+    let found = json_of(router.clone().oneshot(call("POST", "/v1/memory/search", json!({"query":"who is responsible for invoices?"}))).await.unwrap()).await;
+    assert_eq!(found["facts"][0]["key"], "billing-owner");
+    let response = router.clone().oneshot(call("POST", "/v1/memory/search", json!({"query":"  "}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    // Forget by key; a second time finds nothing.
+    let forgot = json_of(router.clone().oneshot(call("POST", "/v1/memory/forget", json!({"key":"billing-owner"}))).await.unwrap()).await;
+    assert_eq!(forgot["forgotten"], true);
+    let forgot = json_of(router.clone().oneshot(call("POST", "/v1/memory/forget", json!({"key":"billing-owner"}))).await.unwrap()).await;
+    assert_eq!(forgot["forgotten"], false);
+    let list = json_of(router.clone().oneshot(call("GET", "/v1/memory", Value::Null)).await.unwrap()).await;
+    assert_eq!(list["total"], 1);
+
+    // The token is required.
+    let response = router
+        .clone()
+        .oneshot(Request::builder().uri("/v1/memory").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    store.pool.close().await;
+    admin.execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str()).await.unwrap();
+    admin.close().await;
+}

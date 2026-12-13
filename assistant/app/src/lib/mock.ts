@@ -201,6 +201,16 @@ export function install() {
           return { state: "running", search: "hybrid" };
         case "restart_memory":
           return;
+        case "memory_facts": {
+          const all = [
+            { key: "standup-time", text: "The daily standup is at 09:30.", tags: [], updatedAt: "2026-12-12 09:00:00+00" },
+            { key: "billing-owner", text: "Team Atlas owns the billing-service.", tags: ["team"], updatedAt: "2026-11-02 14:00:00+00" },
+          ];
+          const q = String(args.query ?? "").toLowerCase();
+          return q ? { facts: all.filter((f) => f.text.toLowerCase().includes(q)), total: null } : { facts: all, total: all.length };
+        }
+        case "memory_forget":
+          return true;
         default:
           console.debug("[mock] unhandled command", cmd, args);
           return null;

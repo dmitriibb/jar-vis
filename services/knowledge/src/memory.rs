@@ -184,6 +184,10 @@ impl Store {
             .await?)
     }
 
+    pub async fn count_facts(&self) -> Result<i64> {
+        Ok(sqlx::query_scalar("SELECT count(*) FROM facts").fetch_one(&self.pool).await?)
+    }
+
     /// The query's embedding as a pgvector literal, when the model is loaded.
     async fn query_vector(&self, query: &str) -> Option<String> {
         match self.embedder.get()?.query(query).await {

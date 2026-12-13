@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, bail, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
 
@@ -525,6 +525,68 @@ pub fn opencode_config(config: &Config) -> Option<Vec<u8>> {
     Some(text.into_bytes())
 }
 
+// ---- viewer (Settings → Memory) ---------------------------------------------
+
+/// A fact as the settings window shows it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FactView {
+    pub key: String,
+    pub text: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(alias = "updated_at", default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Facts {
+    pub facts: Vec<FactView>,
+    /// How many facts memory holds in all; None for a search.
+    pub total: Option<u64>,
+}
+
+const OLD_SERVICE: &str = "the memory service is older than this app; run the installer again (or `jarvis-setup setup`) to update it";
+
+fn viewer_request(config: &Config, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
+    let secrets = read_secrets(config).ok_or_else(|| anyhow!("memory is not set up"))?;
+    let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(20)).build()?;
+    let mut req = client.request(method, format!("http://127.0.0.1:{}{path}", secrets.port)).bearer_auth(&secrets.token);
+    if let Some(body) = body {
+        req = req.json(&body);
+    }
+    let res = req.send().map_err(|_| anyhow!("memory is not answering"))?;
+    let status = res.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        bail!(OLD_SERVICE);
+    }
+    if !status.is_success() {
+        let detail = res.json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(str::to_string));
+        bail!("memory answered {status}{}", detail.map(|d| format!(": {d}")).unwrap_or_default());
+    }
+    Ok(res.json()?)
+}
+
+/// The newest facts (up to 100), or the best matches for `query` by meaning and keywords.
+pub fn facts(config: &Config, query: &str) -> Result<Facts> {
+    let query = query.trim();
+    if query.is_empty() {
+        let v = viewer_request(config, reqwest::Method::GET, "/v1/memory", None)?;
+        Ok(Facts { facts: serde_json::from_value(v["facts"].clone())?, total: v["total"].as_u64() })
+    } else {
+        let query: String = query.chars().take(200).collect();
+        let v = viewer_request(config, reqwest::Method::POST, "/v1/memory/search", Some(serde_json::json!({"query": query})))?;
+        Ok(Facts { facts: serde_json::from_value(v["facts"].clone())?, total: None })
+    }
+}
+
+/// Delete a fact for good. False when it was already gone.
+pub fn forget(config: &Config, key: &str) -> Result<bool> {
+    let v = viewer_request(config, reqwest::Method::POST, "/v1/memory/forget", Some(serde_json::json!({"key": key})))?;
+    Ok(v["forgotten"].as_bool().unwrap_or(false))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,6 +623,24 @@ mod tests {
         assert!(opencode_config(&off).is_none());
         assert_eq!(status(&off), Status::Off);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fact_views_parse_list_and_search_shapes() {
+        let listed: FactView = serde_json::from_value(serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000000", "key": "standup", "text": "At 09:30.",
+            "source_reference": "x", "updated_at": "2026-12-12 10:00:00+00", "tags": ["team"], "created_at": "x"
+        }))
+        .unwrap();
+        assert_eq!(listed.updated_at, "2026-12-12 10:00:00+00");
+        assert_eq!(listed.tags, vec!["team"]);
+        let found: FactView = serde_json::from_value(serde_json::json!({
+            "key": "standup", "text": "At 09:30.", "tags": [], "updated_at": "2026-12-12", "age_days": 1, "score": 0.03
+        }))
+        .unwrap();
+        assert_eq!(found.key, "standup");
+        // The window gets camelCase.
+        assert!(serde_json::to_string(&found).unwrap().contains("\"updatedAt\""));
     }
 
     #[test]

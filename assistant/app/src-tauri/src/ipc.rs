@@ -133,6 +133,20 @@ pub fn restart_memory(app: Shared) {
     app.memory_wake.notify_one();
 }
 
+/// Settings → Memory: the newest facts, or the matches for `query`.
+#[tauri::command]
+pub async fn memory_facts(app: Shared<'_>, query: String) -> CmdResult<crate::memory::Facts> {
+    let cfg = app.config.read().clone();
+    tokio::task::spawn_blocking(move || crate::memory::facts(&cfg, &query)).await.map_err(|e| err(e.into()))?.map_err(err)
+}
+
+/// Settings → Memory: delete one fact.
+#[tauri::command]
+pub async fn memory_forget(app: Shared<'_>, key: String) -> CmdResult<bool> {
+    let cfg = app.config.read().clone();
+    tokio::task::spawn_blocking(move || crate::memory::forget(&cfg, &key)).await.map_err(|e| err(e.into()))?.map_err(err)
+}
+
 pub fn apply_personality(app: &Arc<App>, name: &str) {
     let mut cfg = app.config.read().clone();
     if cfg.persona.active == name {
