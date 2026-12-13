@@ -4,7 +4,7 @@
     {
       "name": "jar-vis-ui",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--prefix", "assistant/app"],
+      "runtimeArgs": ["run", "dev", "--prefix", "assistant/app", "--", "--host", "127.0.0.1"],
       "port": 1420
     }
   ]

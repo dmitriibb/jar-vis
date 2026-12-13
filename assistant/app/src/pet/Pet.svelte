@@ -3,7 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { api, keyLabel, on } from "../lib/ipc";
   import type { PetSkin, Snapshot, Toast } from "../lib/types";
-  import Blob from "./Blob.svelte";
+  import Cap from "./Cap.svelte";
   import Sprite from "./Sprite.svelte";
 
   const TOAST_MS = 5000;
@@ -191,7 +191,7 @@
     {#if skin}
       <Sprite {skin} state={visual} {level} />
     {:else}
-      <Blob state={visual} {level} />
+      <Cap state={visual} {level} />
     {/if}
     {#if visual === "listening"}
       <!-- Shown for as long as the key is held and the microphone is open. -->
