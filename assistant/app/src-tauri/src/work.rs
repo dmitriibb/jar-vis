@@ -326,6 +326,8 @@ pub struct ListFilter {
     pub status: Option<String>,
     /// Only sessions this Jarvis chat manages.
     pub mine: bool,
+    /// Only sessions some Jarvis chat manages.
+    pub managed: bool,
     pub limit: Option<usize>,
 }
 
@@ -429,6 +431,9 @@ impl Work {
             if filter.mine && (caller.is_none() || manager != caller) {
                 continue;
             }
+            if filter.managed && manager.is_none() {
+                continue;
+            }
             let managed = match manager {
                 None => Value::Null,
                 Some(m) if Some(m) == caller => json!("you"),
@@ -443,6 +448,9 @@ impl Work {
                 "status": status,
                 "updatedMinutesAgo": minutes_ago(s.pointer("/time/updated").and_then(Value::as_f64).unwrap_or(0.0), now),
                 "managedBy": managed,
+                "managerId": manager,
+                "managerTitle": manager.map(|m| chat_titles.get(m).copied().unwrap_or("untitled")),
+                "updated": s.pointer("/time/updated").and_then(Value::as_f64).unwrap_or(0.0) as i64,
             }));
             if out.len() >= limit {
                 break;
@@ -476,7 +484,8 @@ impl Work {
             "model": model_key(&session),
             "status": status_of(&session, running, waiting),
             "managedByYou": manager.is_some() && manager == caller,
-            "pendingPermissions": permissions.iter().map(|p| p.title.clone()).collect::<Vec<_>>(),
+            "pendingPermissions": permissions.iter().map(|p| json!({ "id": p.id, "title": p.title })).collect::<Vec<_>>(),
+            "managerId": manager,
             "messages": format_messages(&raw, limit),
         }))
     }

@@ -15,11 +15,14 @@ import type {
   PermissionReply,
   Personality,
   PetSkin,
-  ProjectRef,
   SessionSummary,
   Snapshot,
   Toast,
   WizardInfo,
+  WorkDetail,
+  WorkFocus,
+  WorkScope,
+  WorkSession,
 } from "./types";
 
 export const api = {
@@ -49,9 +52,6 @@ export const api = {
   openNotification: (id: number) => invoke<void>("open_notification", { id }),
   clearNotifications: () => invoke<void>("clear_notifications"),
 
-  listProjects: () => invoke<ProjectRef[]>("list_projects"),
-  listSessions: (projectId: string | null, directory: string | null = null) =>
-    invoke<SessionSummary[]>("list_sessions", { projectId, directory }),
   /** Jarvis chats of every folder, titles without the "jarvis - " prefix. */
   listChats: () => invoke<SessionSummary[]>("list_chats"),
   attach: (sessionId: string, directory: string) => invoke<void>("attach", { sessionId, directory }),
@@ -88,6 +88,19 @@ export const api = {
 
   connectionTest: () => invoke<ConnectionInfo>("connection_test"),
   wizardInfo: () => invoke<WizardInfo>("wizard_info"),
+
+  /** Work sessions: those `chat` manages, all managed ones, or all recent ones. */
+  workList: (scope: WorkScope, chat: string | null = null) =>
+    invoke<{ sessions: WorkSession[] }>("work_list", { scope, chat }).then((r) => r.sessions),
+  workRead: (id: string) => invoke<WorkDetail>("work_read", { id }),
+  workSend: (id: string, text: string) => invoke<{ note: string }>("work_send", { id, text }),
+  workStop: (id: string) => invoke<{ note: string }>("work_stop", { id }),
+  workWatch: (id: string, chat: string, on: boolean) => invoke<void>("work_watch", { id, chat, on }),
+  workPermission: (session: string, directory: string, request: string, reply: PermissionReply) =>
+    invoke<void>("work_permission", { session, directory, request, reply }),
+  workOpenIn: (id: string, directory: string, target: OpenTarget) => invoke<void>("work_open_in", { id, directory, target }),
+  openWork: (scope: WorkScope, chat: string | null = null, session: string | null = null) =>
+    invoke<void>("open_work", { scope, chat, session }),
   openAccessibilitySettings: () => invoke<void>("open_accessibility_settings"),
 };
 
@@ -101,6 +114,7 @@ export const on = {
   configChanged: (cb: (c: Config) => void): Promise<UnlistenFn> => listen<Config>("config-changed", (e) => cb(e.payload)),
   memoryStatus: (cb: (s: MemoryStatus) => void): Promise<UnlistenFn> => listen<MemoryStatus>("memory-status", (e) => cb(e.payload)),
   settingsTab: (cb: (tab: string) => void): Promise<UnlistenFn> => listen<string>("settings-tab", (e) => cb(e.payload)),
+  workFocus: (cb: (f: WorkFocus) => void): Promise<UnlistenFn> => listen<WorkFocus>("work-focus", (e) => cb(e.payload)),
 };
 
 const KEY_LABELS: Record<string, string> = {

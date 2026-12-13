@@ -116,7 +116,7 @@ impl WorkTools {
 
     #[tool(description = "The user's recent OpenCode work sessions in every folder (Jarvis chats are left out): id, title, folder, agent, model, status (working, waiting for permission, idle, failed, stopped), minutes since the last change, and who manages it (you, another Jarvis chat, or nobody).")]
     async fn list_sessions(&self, meta: RequestMetaObject, Parameters(args): Parameters<ListArgs>) -> CallToolResult {
-        let filter = ListFilter { folder: args.folder, status: args.status, mine: args.mine.unwrap_or(false), limit: args.limit };
+        let filter = ListFilter { folder: args.folder, status: args.status, mine: args.mine.unwrap_or(false), managed: false, limit: args.limit };
         reply(self.work.list_sessions(caller(&meta).as_deref(), &filter).await)
     }
 

@@ -5,7 +5,6 @@
   import type { Config, ConnectionInfo, MemoryStatus, Personality, Snapshot, Toast } from "../lib/types";
   import KeyRecorder from "./KeyRecorder.svelte";
   import ModelList from "./ModelList.svelte";
-  import Sessions from "./Sessions.svelte";
   import Memory from "./Memory.svelte";
   import Wizard from "./Wizard.svelte";
 
@@ -15,7 +14,6 @@
     ["output", "Voice output"],
     ["opencode", "OpenCode"],
     ["persona", "Personality & pet"],
-    ["sessions", "Sessions"],
     ["memory", "Memory"],
     ["advanced", "Advanced"],
   ] as const;
@@ -402,8 +400,6 @@
           <button onclick={() => (api.resyncPersonas(), refreshPersonas())}>Re-sync agents & skills</button>
           <span class="muted">Reinstalls the personalities and skills into opencode's global config and tells opencode to reload them.</span>
         </div>
-      {:else if tab === "sessions"}
-        <Sessions {snap} />
       {:else if tab === "memory"}
         <Memory {memory} enabled={config.memory.enabled} />
       {:else if tab === "advanced"}

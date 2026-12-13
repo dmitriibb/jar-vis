@@ -12,7 +12,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::app::{App, Snapshot, ToastLevel};
 use crate::audio::capture;
-use crate::backend::{AgentBackend, BackendInfo, ModelInfo, PermissionReply, ProjectRef, SessionRef, SessionSummary};
+use crate::backend::{AgentBackend, BackendInfo, ModelInfo, PermissionReply, SessionRef, SessionSummary};
 use crate::config::{self, Config};
 use crate::launch::{self, OpenchamberTarget};
 use crate::models::ModelStatus;
@@ -281,29 +281,6 @@ pub fn replay_last(app: Shared) {
 
 // ---- sessions ---------------------------------------------------------------
 
-#[tauri::command]
-pub async fn list_projects(app: Shared<'_>) -> CmdResult<Vec<ProjectRef>> {
-    app.backend.list_projects().await.map_err(err)
-}
-
-/// Sessions of one folder (`directory`), of one project (`project_id`), or of the Jar-vis workspace when neither is given.
-#[tauri::command]
-pub async fn list_sessions(
-    app: Shared<'_>,
-    project_id: Option<String>,
-    directory: Option<PathBuf>,
-) -> CmdResult<Vec<SessionSummary>> {
-    match (directory, project_id) {
-        (Some(dir), _) => app.backend.list_sessions(&dir).await,
-        (None, Some(id)) => app.backend.list_project_sessions(&id).await,
-        (None, None) => {
-            let dir = app.config.read().workspace_dir();
-            app.backend.list_sessions(&dir).await
-        }
-    }
-    .map_err(err)
-}
-
 /// Jarvis chats of every folder, newest first, titles without the `jarvis - ` prefix.
 #[tauri::command]
 pub async fn list_chats(app: Shared<'_>) -> CmdResult<Vec<SessionSummary>> {
@@ -323,6 +300,10 @@ pub fn detach(app: Shared) {
 /// `target` is `web`, `tui`, `openchamber` or `copy`.
 pub async fn open_session(app: &Arc<App>, target: &str) -> Result<()> {
     let session = app.state.lock().current_session.clone().ok_or_else(|| anyhow!("there is no session yet"))?;
+    open_session_ref(app, session, target).await
+}
+
+async fn open_session_ref(app: &Arc<App>, session: SessionRef, target: &str) -> Result<()> {
     let cfg = app.config.read().clone();
     let copy_id = || app.handle.clipboard().write_text(session.id.clone()).map_err(|e| anyhow!("clipboard: {e}"));
     match target {
@@ -351,6 +332,71 @@ pub async fn open_session(app: &Arc<App>, target: &str) -> Result<()> {
         other => return Err(anyhow!("unknown target \"{other}\"")),
     }
     Ok(())
+}
+
+// ---- work sessions (the Work window) -----------------------------------------
+
+fn work(app: &Arc<App>) -> crate::work::Work {
+    crate::work::Work::new(&app.config.read())
+}
+
+/// `scope`: `chat` (sessions `chat` manages), `managed` (any Jarvis chat manages) or `all`.
+#[tauri::command]
+pub async fn work_list(app: Shared<'_>, scope: String, chat: Option<String>) -> CmdResult<serde_json::Value> {
+    let filter = crate::work::ListFilter {
+        mine: scope == "chat",
+        managed: scope == "managed",
+        limit: Some(50),
+        ..Default::default()
+    };
+    if scope == "chat" && chat.is_none() {
+        return Ok(serde_json::json!({ "sessions": [] }));
+    }
+    work(&app).list_sessions(chat.as_deref(), &filter).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn work_read(app: Shared<'_>, id: String) -> CmdResult<serde_json::Value> {
+    work(&app).read_session(None, &id, Some(40)).await.map_err(err)
+}
+
+/// A message typed by the user in the Work window: their own turn, so it is not reported back to Jarvis.
+#[tauri::command]
+pub async fn work_send(app: Shared<'_>, id: String, text: String) -> CmdResult<serde_json::Value> {
+    work(&app).send(None, &id, &text, false).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn work_stop(app: Shared<'_>, id: String) -> CmdResult<serde_json::Value> {
+    work(&app).stop(&id).await.map_err(err)
+}
+
+/// Manage `id` from `chat` (`on`), or stop managing it.
+#[tauri::command]
+pub async fn work_watch(app: Shared<'_>, id: String, chat: String, on: bool) -> CmdResult<serde_json::Value> {
+    work(&app).watch(Some(&chat), &id, on).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn work_permission(
+    app: Shared<'_>,
+    session: String,
+    directory: PathBuf,
+    request: String,
+    reply: PermissionReply,
+) -> CmdResult<()> {
+    let s = SessionRef { id: session, directory };
+    app.backend.reply_permission(&s, &request, reply).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn work_open_in(app: Shared<'_>, id: String, directory: PathBuf, target: String) -> CmdResult<()> {
+    open_session_ref(&app, SessionRef { id, directory }, &target).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn open_work(app: Shared, scope: String, chat: Option<String>, session: Option<String>) {
+    windows::open_work(&app.handle, &scope, chat.as_deref(), session.as_deref());
 }
 
 #[tauri::command]

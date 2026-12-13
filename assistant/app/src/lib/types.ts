@@ -78,6 +78,50 @@ export interface Snapshot {
   wizardDone: boolean;
 }
 
+export type WorkStatus = "working" | "waiting for permission" | "idle" | "failed" | "stopped";
+export type WorkScope = "chat" | "managed" | "all";
+
+/** A work session in the Work window's list. */
+export interface WorkSession {
+  id: string;
+  title: string;
+  folder: string;
+  agent: string | null;
+  model: string | null;
+  status: WorkStatus;
+  /** Milliseconds since the Unix epoch. */
+  updated: number;
+  managerId: string | null;
+  managerTitle: string | null;
+}
+
+export interface WorkMessage {
+  /** `user` typed it, `jarvis` sent it, `work update` came from Jar-vis, `agent` answered. */
+  from: "user" | "jarvis" | "work update" | "agent";
+  time: number;
+  text?: string;
+  tools?: string[];
+  error?: string;
+}
+
+export interface WorkDetail {
+  id: string;
+  title: string;
+  folder: string;
+  agent: string | null;
+  model: string | null;
+  status: WorkStatus;
+  managerId: string | null;
+  pendingPermissions: { id: string; title: string }[];
+  messages: WorkMessage[];
+}
+
+export interface WorkFocus {
+  scope: WorkScope;
+  chat: string | null;
+  session: string | null;
+}
+
 export interface WorkNotification {
   id: number;
   kind: "finished" | "failed" | "permission";

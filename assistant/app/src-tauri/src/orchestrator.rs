@@ -1280,16 +1280,11 @@ impl Orchestrator {
         self.speak(&format!("The session {title} needs your permission."));
     }
 
+    /// Open the Work window at the notification's session.
     async fn open_notification(&mut self, id: u64) {
         self.notes.mark_read(Some(&[id]));
         let Some(n) = self.notes.items().into_iter().find(|n| n.id == id) else { return };
-        if self.is_current(&n.chat) {
-            return;
-        }
-        match self.backend().get_session(&n.chat).await {
-            Ok(Some(chat)) => self.attach(chat.as_ref()).await,
-            _ => self.app.toast(ToastLevel::Warn, "The Jarvis chat that managed this session no longer exists."),
-        }
+        windows::open_work(&self.app.handle, "managed", Some(&n.chat), Some(&n.session));
     }
 
     /// Speak and show the result of a scheduled prompt that ran in another session.

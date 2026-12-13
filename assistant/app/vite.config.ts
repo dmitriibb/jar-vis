@@ -2,7 +2,7 @@ import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { resolve } from "node:path";
 
-// Three small pages, one per window.
+// Four small pages, one per window.
 export default defineConfig({
   plugins: [svelte()],
   clearScreen: false,
@@ -14,6 +14,7 @@ export default defineConfig({
         pet: resolve(__dirname, "pet.html"),
         panel: resolve(__dirname, "panel.html"),
         settings: resolve(__dirname, "settings.html"),
+        work: resolve(__dirname, "work.html"),
       },
     },
   },

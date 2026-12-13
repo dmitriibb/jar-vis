@@ -15,6 +15,7 @@ use crate::{ipc, personas};
 pub const PET: &str = "pet";
 pub const PANEL: &str = "panel";
 pub const SETTINGS: &str = "settings";
+pub const WORK: &str = "work";
 const TRAY: &str = "main";
 
 const PET_SIZE: (f64, f64) = (190.0, 172.0);
@@ -198,6 +199,40 @@ pub fn open_settings(handle: &AppHandle, tab: &str) {
     });
 }
 
+/// Open the Work window. `scope` is `chat` (the sessions `chat` manages), `managed` (all managed sessions) or
+/// `all`; `session` is selected. Created on demand and destroyed on close, like Settings.
+pub fn open_work(handle: &AppHandle, scope: &str, chat: Option<&str>, session: Option<&str>) {
+    let focus = serde_json::json!({ "scope": scope, "chat": chat, "session": session });
+    if let Some(window) = handle.get_webview_window(WORK) {
+        let _ = handle.emit_to(WORK, "work-focus", focus);
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let mut hash = format!("scope={scope}");
+    if let Some(chat) = chat {
+        hash.push_str(&format!("&chat={chat}"));
+    }
+    if let Some(session) = session {
+        hash.push_str(&format!("&session={session}"));
+    }
+    let url = format!("work.html#{hash}");
+    let handle = handle.clone();
+    // Built from another thread for the same reason as Settings.
+    std::thread::spawn(move || {
+        let built = WebviewWindowBuilder::new(&handle, WORK, WebviewUrl::App(url.into()))
+            .title("Jar-vis Work")
+            .inner_size(980.0, 660.0)
+            .min_inner_size(720.0, 460.0)
+            .center()
+            .build();
+        if let Err(e) = built {
+            tracing::error!("could not open the Work window: {e}");
+        }
+    });
+}
+
 // ---- tray -----------------------------------------------------------------
 
 fn build_menu(app: &App) -> tauri::Result<Menu<Wry>> {
@@ -247,7 +282,7 @@ fn build_menu(app: &App) -> tauri::Result<Menu<Wry>> {
             &sep()?,
             &item("new_session", "New session", true)?,
             &item("stop", "Stop current task", true)?,
-            &item("attach", "Attach to session…", true)?,
+            &item("work", "Work…", true)?,
             &item("detach", "Detach", attached)?,
             &open_in,
             &persona_menu,
@@ -319,7 +354,7 @@ pub fn on_menu_event(handle: &AppHandle, id: &str) {
         }
         "new_session" => app.send(Event::NewSession),
         "stop" => app.send(Event::Abort),
-        "attach" => open_settings(handle, "sessions"),
+        "work" => open_work(handle, "managed", None, None),
         "detach" => app.send(Event::Detach),
         "settings" => open_settings(handle, "general"),
         "quit" => {

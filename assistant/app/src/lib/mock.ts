@@ -8,6 +8,13 @@ import type { Config, ModelStatus, Snapshot } from "./types";
 
 const now = Date.now();
 
+const mockWork = [
+  { id: "ses_w2", title: "fix the flaky retry test", folder: "C:/workspace/bug-123", agent: "build", model: "anthropic/claude-opus-5-5", status: "waiting for permission", updated: now - 30_000, managerId: "ses_mock123", managerTitle: "Checking the build" },
+  { id: "ses_w1", title: "read the retry docs", folder: "C:/workspace/bug-123", agent: "build", model: "openai/gpt-6-luna", status: "idle", updated: now - 120_000, managerId: "ses_mock123", managerTitle: "Checking the build" },
+  { id: "ses_w3", title: "deploy check for order-service", folder: "C:/workspace/order-service", agent: "build", model: "openai/gpt-6-luna", status: "working", updated: now - 10_000, managerId: "ses_mock456", managerTitle: "investigating bug 123" },
+  { id: "ses_w0", title: "my own refactoring", folder: "C:/workspace/billing-service", agent: "plan", model: null, status: "idle", updated: now - 7_200_000, managerId: null, managerTitle: null },
+];
+
 let snapshot: Snapshot = {
   state: "idle",
   detail: null,
@@ -159,6 +166,32 @@ export function install() {
           return;
         case "set_muted":
           return set({ muted: args.muted as boolean });
+        case "work_list": {
+          const all = mockWork.filter((w) => args.scope === "all" || w.managerId);
+          return { sessions: args.scope === "chat" ? all.filter((w) => w.managerId === args.chat) : all };
+        }
+        case "work_read": {
+          const w = mockWork.find((x) => x.id === args.id) ?? mockWork[0];
+          return {
+            ...w,
+            pendingPermissions: w.status === "waiting for permission" ? [{ id: "per_1", title: "bash: git push origin fix/retry" }] : [],
+            messages: [
+              { from: "jarvis", time: now - 600_000, text: "Read the retry documentation in docs/ and summarize how retries are configured." },
+              { from: "agent", time: now - 590_000, tools: ["read: docs/retries.md", "grep: maxRetries"] },
+              { from: "agent", time: now - 560_000, text: "Retries are configured per client in `ClientConfig.retry`, not globally. The default is 3 attempts with exponential backoff." },
+              { from: "user", time: now - 300_000, text: "also check the billing client" },
+              { from: "agent", time: now - 200_000, tools: ["bash: git push origin fix/retry"] },
+            ],
+          };
+        }
+        case "work_send":
+        case "work_stop":
+          return { note: "ok" };
+        case "work_watch":
+        case "work_permission":
+        case "work_open_in":
+        case "open_work":
+          return;
         case "notifications_read": {
           const ids = args.ids as number[] | null;
           const notifications = snapshot.notifications.map((n) => (!ids || ids.includes(n.id) ? { ...n, read: true } : n));
@@ -207,17 +240,10 @@ export function install() {
           return ["default"];
         case "get_pet":
           return null;
-        case "list_projects":
-          return [{ id: "p1", name: "jar-vis", directory: "C:/workspace/demo" }];
         case "list_chats":
           return [
             { id: "ses_mock123", title: "Checking the build", directory: "C:/workspace", agent: "jarvis", updated: now - 60_000 },
             { id: "ses_mock456", title: "investigating bug 123", directory: "C:/workspace", agent: "jarvis", updated: now - 7_200_000 },
-          ];
-        case "list_sessions":
-          return [
-            { id: "ses_mock123", title: "Checking the build", directory: "C:/workspace/demo/sessions", agent: "jarvis", updated: now - 60_000 },
-            { id: "ses_mock456", title: "Deploy watch", directory: "C:/workspace/demo/sessions", agent: "jarvis", updated: now - 7_200_000 },
           ];
         case "wizard_info":
           return { suggestedDataDir: "C:/workspace/jar-vis", suggestedProjectsDir: "C:/workspace", defaultHotkey: "ControlRight", platform: "windows", accessibility: true, devBuild: true };

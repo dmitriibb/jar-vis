@@ -21,6 +21,30 @@
   let sessionsError = $state("");
   let tasksOpen = $state(false);
   let bellOpen = $state(false);
+  /** How many work sessions the current chat manages. */
+  let managed = $state(0);
+  const chatId = $derived(snap?.session?.id ?? null);
+  const chatNeedsYou = $derived((snap?.notifications ?? []).some((n) => n.chat === chatId && !n.read && n.kind !== "finished"));
+
+  async function countManaged() {
+    if (!chatId || !snap?.backend) {
+      managed = 0;
+      return;
+    }
+    try {
+      managed = (await api.workList("chat", chatId)).length;
+    } catch {
+      managed = 0;
+    }
+  }
+
+  // Recount when the chat changes or a turn ends (Jarvis may have started a session).
+  $effect(() => {
+    chatId;
+    snap?.history.length;
+    snap?.unread;
+    countManaged();
+  });
   // Ticks so "in 12 min" stays current while the task list is open.
   let now = $state(Date.now());
   let agents = $state<string[]>([]);
@@ -213,8 +237,10 @@
     api.getSnapshot().then(apply);
     api.getConfig().then((c) => (autoHideSeconds = c.ui.panel_auto_hide_seconds));
     const clock = setInterval(() => (now = Date.now()), 30_000);
+    const recount = setInterval(countManaged, 15_000);
     return () => {
       clearInterval(clock);
+      clearInterval(recount);
       unlisten.forEach((u) => u.then((f) => f()));
     };
   });
@@ -317,10 +343,15 @@
         {#if snap?.backend}· opencode {snap.backend.version}{:else}· offline{/if}
       </span>
     </div>
-    <label class="mute" title="Mute spoken answers">
-      <input type="checkbox" checked={snap?.muted ?? false} onchange={(e) => api.setMuted(e.currentTarget.checked)} />
-      mute
-    </label>
+    <button
+      class="ghost mute"
+      class:on={snap?.muted}
+      title={snap?.muted ? "Spoken answers are muted; click to unmute" : "Mute spoken answers"}
+      aria-pressed={snap?.muted ?? false}
+      onclick={() => api.setMuted(!(snap?.muted ?? false))}
+    >
+      {snap?.muted ? "🔇" : "🔊"}
+    </button>
     {#if snap?.tasks.length || tasksOpen}
       <div class="menu">
         <button class="ghost tasks-btn" title="Scheduled tasks in all sessions" onclick={toggleTasks}>⏱ {snap?.tasks.length ?? 0}</button>
@@ -350,6 +381,15 @@
         {/if}
       </div>
     {/if}
+    <button
+      class="ghost work-btn"
+      class:needs-you={chatNeedsYou}
+      disabled={!managed}
+      title={managed ? `${managed} work session${managed === 1 ? "" : "s"} this chat manages; open the Work window` : "This chat manages no work yet"}
+      onclick={() => (closeMenus(), chatId && api.openWork("chat", chatId))}
+    >
+      ▦ {managed}
+    </button>
     <div class="menu">
       <button
         class="ghost bell"
@@ -385,6 +425,7 @@
       {#if menuOpen}
         <div class="dropdown">
           <button onclick={() => (closeMenus(), api.newSession())}>＋ New chat</button>
+          <button onclick={() => (closeMenus(), api.openWork("managed"))}>▦ All work</button>
           <p class="label">Open this session in</p>
           <button disabled={!snap?.session} onclick={() => openIn("web")}>opencode web</button>
           <button disabled={!snap?.session} onclick={() => openIn("tui")}>opencode TUI</button>
@@ -665,12 +706,11 @@
     color: var(--accent);
   }
   .mute {
-    display: flex;
-    align-items: center;
-    gap: 3px;
-    font-size: 11px;
-    color: var(--muted);
-    cursor: pointer;
+    font-size: 12px;
+    opacity: 0.6;
+  }
+  .mute.on {
+    opacity: 1;
   }
   .menu {
     position: relative;
@@ -728,6 +768,23 @@
     right: 8px;
     width: auto;
     max-height: 330px;
+  }
+  .work-btn {
+    position: relative;
+    font-size: 12px;
+  }
+  .work-btn:disabled {
+    opacity: 0.4;
+  }
+  .work-btn.needs-you::after {
+    content: "";
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #f59e0b;
   }
   .bell {
     position: relative;
