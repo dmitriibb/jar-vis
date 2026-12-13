@@ -140,6 +140,16 @@ pub async fn memory_facts(app: Shared<'_>, query: String) -> CmdResult<crate::me
     tokio::task::spawn_blocking(move || crate::memory::facts(&cfg, &query)).await.map_err(|e| err(e.into()))?.map_err(err)
 }
 
+/// Settings → Memory: change one fact's text and tags.
+#[tauri::command]
+pub async fn memory_update(app: Shared<'_>, key: String, text: String, tags: Vec<String>) -> CmdResult<crate::memory::FactView> {
+    let cfg = app.config.read().clone();
+    tokio::task::spawn_blocking(move || crate::memory::update(&cfg, &key, &text, &tags))
+        .await
+        .map_err(|e| err(e.into()))?
+        .map_err(err)
+}
+
 /// Settings → Memory: delete one fact.
 #[tauri::command]
 pub async fn memory_forget(app: Shared<'_>, key: String) -> CmdResult<bool> {

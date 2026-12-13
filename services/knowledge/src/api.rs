@@ -89,6 +89,7 @@ pub fn router(store: Store, token: &str) -> anyhow::Result<Router> {
         .route("/v1/memory", get(memory_list))
         .route("/v1/memory/search", post(memory_search))
         .route("/v1/memory/forget", post(memory_forget))
+        .route("/v1/memory/update", post(memory_update))
         .route("/v1/notes", get(notes).post(put_note))
         .route("/v1/notes/delete", post(delete_note))
         .route("/v1/search", post(search))
@@ -282,6 +283,27 @@ async fn memory_forget(
     }
     let forgotten = app.store.forget_key(&fact.key).await?;
     Ok(Json(json!({"forgotten": forgotten})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemoryUpdate {
+    key: String,
+    text: String,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+async fn memory_update(
+    State(app): State<App>,
+    Json(fact): Json<MemoryUpdate>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    crate::memory::validate(&fact.key, &fact.text, "settings").map_err(bad)?;
+    crate::memory::validate_tags(&fact.tags).map_err(bad)?;
+    let updated = app
+        .store
+        .update_fact(&fact.key, &fact.text, &fact.tags, "edited in Jar-vis settings")
+        .await?;
+    Ok(Json(json!({"updated": updated.is_some(), "fact": updated})))
 }
 
 async fn documents(State(app): State<App>) -> Result<Json<Vec<crate::store::Document>>, ApiError> {

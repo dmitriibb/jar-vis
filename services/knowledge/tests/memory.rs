@@ -296,6 +296,19 @@ async fn memory_api_lists_searches_and_forgets() {
     let response = router.clone().oneshot(call("POST", "/v1/memory/search", json!({"query":"  "}))).await.unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 
+    // Edit: new text and tags under the same key, found by the new meaning; an unknown key is not created.
+    let edited = json_of(router.clone().oneshot(call("POST", "/v1/memory/update", json!({"key":"standup","text":"The daily standup moved to 10:00.","tags":["Team","routine"]}))).await.unwrap()).await;
+    assert_eq!(edited["updated"], true);
+    assert_eq!(edited["fact"]["text"], "The daily standup moved to 10:00.");
+    assert_eq!(edited["fact"]["tags"], json!(["team", "routine"]));
+    let found = json_of(router.clone().oneshot(call("POST", "/v1/memory/search", json!({"query":"what time is the morning meeting now?"}))).await.unwrap()).await;
+    assert_eq!(found["facts"][0]["text"], "The daily standup moved to 10:00.");
+    let missing = json_of(router.clone().oneshot(call("POST", "/v1/memory/update", json!({"key":"nope","text":"x"}))).await.unwrap()).await;
+    assert_eq!(missing["updated"], false);
+    let response = router.clone().oneshot(call("POST", "/v1/memory/update", json!({"key":"standup","text":"  "}))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(store.count_facts().await.unwrap(), 2);
+
     // Forget by key; a second time finds nothing.
     let forgot = json_of(router.clone().oneshot(call("POST", "/v1/memory/forget", json!({"key":"billing-owner"}))).await.unwrap()).await;
     assert_eq!(forgot["forgotten"], true);

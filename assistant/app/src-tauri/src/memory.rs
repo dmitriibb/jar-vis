@@ -581,6 +581,16 @@ pub fn facts(config: &Config, query: &str) -> Result<Facts> {
     }
 }
 
+/// Change a fact's text and tags; its key stays. Errors when the fact is gone.
+pub fn update(config: &Config, key: &str, text: &str, tags: &[String]) -> Result<FactView> {
+    let body = serde_json::json!({"key": key, "text": text, "tags": tags});
+    let v = viewer_request(config, reqwest::Method::POST, "/v1/memory/update", Some(body))?;
+    if !v["updated"].as_bool().unwrap_or(false) {
+        bail!("this fact no longer exists; it may have been forgotten in the meantime");
+    }
+    Ok(serde_json::from_value(v["fact"].clone())?)
+}
+
 /// Delete a fact for good. False when it was already gone.
 pub fn forget(config: &Config, key: &str) -> Result<bool> {
     let v = viewer_request(config, reqwest::Method::POST, "/v1/memory/forget", Some(serde_json::json!({"key": key})))?;

@@ -169,8 +169,8 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
       Jar-vis files in OpenCode's config (leaving the user's own) and the app, and keeps the data folder and settings;
       a re-run prints only OK lines; the installer then brings everything back. With Docker stopped, it asks to
       start Docker instead of leaving containers that would restart.
-- [x] Settings → Memory lists the facts (newest first, with the total), finds one by a reworded search, and Forget
-      asks once more before it deletes; the service's `/v1/memory` endpoints refuse requests without the token.
+- [x] Settings → Memory lists the facts (newest first, with the total), finds one by a reworded search, Edit changes a fact's
+      text and tags in place (found by its new meaning), and Forget asks once more before it deletes; the service's `/v1/memory` endpoints refuse requests without the token.
 - [x] The memory image builds in about 4 minutes on Docker Desktop's 2 GB VM (two compile jobs; with one per CPU it
       stalled), and a rebuild reuses the compiled crates.
 - [ ] Turning memory off in Settings stops the containers and removes `opencode.json`; turning it on restores both.

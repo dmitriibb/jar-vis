@@ -211,6 +211,8 @@ export function install() {
         }
         case "memory_forget":
           return true;
+        case "memory_update":
+          return { key: args.key, text: String(args.text).trim(), tags: args.tags, updatedAt: new Date().toISOString() };
         default:
           console.debug("[mock] unhandled command", cmd, args);
           return null;

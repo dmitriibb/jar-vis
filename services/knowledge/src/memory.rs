@@ -184,6 +184,19 @@ impl Store {
             .await?)
     }
 
+    /// Change an existing fact's text and tags, keeping its key. None when there is
+    /// no fact with that key (it is not created).
+    pub async fn update_fact(&self, key: &str, text: &str, tags: &[String], source: &str) -> Result<Option<Fact>> {
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM facts WHERE key=$1)")
+            .bind(key.trim().to_lowercase())
+            .fetch_one(&self.pool)
+            .await?;
+        if !exists {
+            return Ok(None);
+        }
+        Ok(Some(self.remember_tagged(key, text, tags, source).await?))
+    }
+
     pub async fn count_facts(&self) -> Result<i64> {
         Ok(sqlx::query_scalar("SELECT count(*) FROM facts").fetch_one(&self.pool).await?)
     }

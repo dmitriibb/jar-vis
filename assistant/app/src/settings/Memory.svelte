@@ -12,6 +12,11 @@
   let error = $state("");
   // The key waiting for "Forget for good?".
   let confirming = $state<string | null>(null);
+  // The key being edited, with its draft text and tags ("team, billing").
+  let editing = $state<string | null>(null);
+  let draftText = $state("");
+  let draftTags = $state("");
+  let saving = $state(false);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
   const running = $derived(memory.state === "running");
@@ -55,6 +60,50 @@
     }
   }
 
+  function startEdit(f: Fact) {
+    confirming = null;
+    editing = f.key;
+    draftText = f.text;
+    draftTags = f.tags.join(", ");
+    error = "";
+  }
+
+  const draftTagList = $derived(
+    draftTags
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean),
+  );
+  const draftProblem = $derived.by(() => {
+    const text = draftText.trim();
+    if (!text) return "The fact needs some text.";
+    if (new TextEncoder().encode(text).length > 4000) return "At most 4000 characters.";
+    if (draftTagList.length > 10) return "At most 10 tags.";
+    if (draftTagList.some((t) => t.length > 50)) return "Tags are at most 50 characters.";
+    return "";
+  });
+
+  async function save() {
+    if (!editing || draftProblem || saving) return;
+    saving = true;
+    error = "";
+    const key = editing;
+    try {
+      const updated = await api.memoryUpdate(key, draftText.trim(), draftTagList);
+      facts = facts.map((f) => (f.key === key ? updated : f));
+      editing = null;
+    } catch (e) {
+      error = String(e);
+    } finally {
+      saving = false;
+    }
+  }
+
+  function editorKey(e: KeyboardEvent) {
+    if (e.key === "Escape") editing = null;
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save();
+  }
+
   function when(stamp: string): string {
     // Postgres writes "2026-12-12 09:00:00.5+00"; Date wants "T" and "+00:00".
     const date = new Date(stamp.replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00"));
@@ -95,6 +144,20 @@
   {#if facts.length}
     <div class="list">
       {#each facts as f (f.key)}
+        {#if editing === f.key}
+          <div class="item editor">
+            <!-- svelte-ignore a11y_autofocus -->
+            <textarea rows="3" bind:value={draftText} onkeydown={editorKey} autofocus></textarea>
+            <input type="text" placeholder="Tags, separated by commas" bind:value={draftTags} onkeydown={editorKey} />
+            <div class="editbar">
+              <span class="mono">{f.key}</span>
+              {#if draftProblem}<span class="error">{draftProblem}</span>{/if}
+              <span class="spacer"></span>
+              <button onclick={save} disabled={!!draftProblem || saving}>{saving ? "Saving…" : "Save"}</button>
+              <button onclick={() => (editing = null)} disabled={saving}>Cancel</button>
+            </div>
+          </div>
+        {:else}
         <div class="item">
           <div class="info">
             <div class="text">{f.text}</div>
@@ -109,15 +172,18 @@
               <button onclick={() => (confirming = null)}>Keep</button>
             </div>
           {:else}
-            <button onclick={() => (confirming = f.key)}>Forget</button>
+            <button onclick={() => startEdit(f)} disabled={editing !== null}>Edit</button>
+            <button onclick={() => (confirming = f.key)} disabled={editing !== null}>Forget</button>
           {/if}
         </div>
+        {/if}
       {/each}
     </div>
   {/if}
   <p class="muted small">
-    To change a fact, tell Jar-vis the correction ("remember that standup is at ten now"); it updates the fact in
-    place. Forgotten facts are gone from memory, but stay in the daily backups for a week.
+    Edit changes a fact in place (Ctrl+Enter saves, Esc cancels); telling Jar-vis the correction ("remember that
+    standup is at ten now") does the same. Forgotten facts are gone from memory, but stay in the daily backups for a
+    week.
   </p>
 {/if}
 
@@ -186,6 +252,26 @@
     padding: 0 5px;
     border: 1px solid var(--border);
     border-radius: 6px;
+  }
+  .editor {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .editor textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    font: inherit;
+  }
+  .editbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+  }
+  .spacer {
+    flex: 1;
   }
   .confirm {
     display: flex;

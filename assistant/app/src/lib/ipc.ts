@@ -7,6 +7,7 @@ import type {
   Config,
   ConnectionInfo,
   DownloadProgress,
+  Fact,
   Facts,
   MemoryStatus,
   ModelStatus,
@@ -77,6 +78,7 @@ export const api = {
   restartMemory: () => invoke<void>("restart_memory"),
   memoryFacts: (query: string) => invoke<Facts>("memory_facts", { query }),
   memoryForget: (key: string) => invoke<boolean>("memory_forget", { key }),
+  memoryUpdate: (key: string, text: string, tags: string[]) => invoke<Fact>("memory_update", { key, text, tags }),
 
   connectionTest: () => invoke<ConnectionInfo>("connection_test"),
   wizardInfo: () => invoke<WizardInfo>("wizard_info"),

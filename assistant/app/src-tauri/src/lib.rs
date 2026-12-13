@@ -151,6 +151,7 @@ pub fn run() {
             ipc::restart_memory,
             ipc::memory_facts,
             ipc::memory_forget,
+            ipc::memory_update,
             ipc::reset_config,
             ipc::set_personality,
             ipc::set_muted,
