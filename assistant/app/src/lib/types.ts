@@ -91,6 +91,7 @@ export interface WorkSession {
   status: WorkStatus;
   /** Milliseconds since the Unix epoch. */
   updated: number;
+  created: number;
   managerId: string | null;
   managerTitle: string | null;
 }

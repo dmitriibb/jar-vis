@@ -190,7 +190,12 @@ automatic message, marked as a work update:
 A new resizable window (about 960×640), like Settings.
 
 - **Top:** a filter: "This chat", "All managed" and "All sessions" (every recent session, each with a Watch button).
-- **Left:** cards for the sessions. Each card shows the title, task folder, agent and model, a status chip (working
+- **Left:** a tree (asked for by the user after the first real run): each Jarvis chat is a root, with lines to the
+  sessions it manages, numbered in the order it started them; the lines take the colour of a working or
+  needs-you session. Unmanaged sessions sit under "Not managed by Jarvis" in "All sessions". Selecting a chat shows
+  its conversation (Jarvis's plan and the work updates) and a "Show in the panel" button. The cards
+  below describe the session nodes.
+- **Session nodes:** cards for the sessions. Each card shows the title, task folder, agent and model, a status chip (working
   with the current tool, waiting for permission, finished and unread, failed, idle), the managing Jarvis chat and
   the time of the last change. Needs-you items come first.
 - **Right:** the selected session:
@@ -227,6 +232,12 @@ A new resizable window (about 960×640), like Settings.
 Each step is tested with unit tests and previews. The app is reinstalled only when the user asks.
 
 ## 7. Later
+
+- **OpenCode's questions (forms).** Found in the first real run (2026-12-13): before its first web search OpenCode
+  asks "Allow OpenCode to search the web?" as a form (`GET /api/session/{id}/form`, `metadata.kind:
+  websearch.provider`). Jar-vis does not show forms, so the question went unanswered, was cancelled, and the
+  work session's searches failed with "Web search cancelled". Show forms like permissions: in the panel for the
+  current chat, and as notifications and in the Work window for work sessions.
 
 - Jarvis creates a new task folder and clones the needed repositories into it (from the remotes of existing clones).
 - Jarvis's plan steps shown as a checklist in the Work window.

@@ -28,6 +28,38 @@
   );
   const selectedSession = $derived(sessions.find((s) => s.id === selected) ?? null);
 
+  /** One branch per Jarvis chat, its sessions in the order it started them; unmanaged ones last. */
+  interface Branch {
+    chat: string | null;
+    title: string;
+    items: WorkSession[];
+    needsYou: boolean;
+    working: boolean;
+    latest: number;
+  }
+  const tree = $derived.by(() => {
+    const byChat = new Map<string, Branch>();
+    for (const s of sessions) {
+      const key = s.managerId ?? "";
+      let b = byChat.get(key);
+      if (!b) {
+        b = { chat: s.managerId, title: s.managerTitle ?? "Not managed by Jarvis", items: [], needsYou: false, working: false, latest: 0 };
+        byChat.set(key, b);
+      }
+      b.items.push(s);
+      b.needsYou ||= s.status === "waiting for permission" || s.status === "failed";
+      b.working ||= s.status === "working";
+      b.latest = Math.max(b.latest, s.updated);
+    }
+    for (const b of byChat.values()) b.items.sort((a, c) => a.created - c.created);
+    return [...byChat.values()].sort(
+      (a, c) => Number(!a.chat) - Number(!c.chat) || Number(c.needsYou) - Number(a.needsYou) || c.latest - a.latest,
+    );
+  });
+  /** The selected node is a Jarvis chat, not a work session. */
+  const chatSelected = $derived(!!selected && tree.some((b) => b.chat === selected));
+  let collapsed = $state<Record<string, boolean>>({});
+
   function readHash() {
     const params = new URLSearchParams(location.hash.slice(1));
     const s = params.get("scope");
@@ -40,7 +72,7 @@
     try {
       sessions = await api.workList(scope, currentChat);
       listError = "";
-      if (!selected && sorted.length) selected = sorted[0].id;
+      if (!selected && tree.length) selected = tree[0].chat ?? tree[0].items[0]?.id ?? null;
     } catch (e) {
       listError = String(e);
     }
@@ -190,18 +222,43 @@
           {#if scope === "all"}No OpenCode sessions yet.{:else}Nothing managed yet. Ask Jarvis to start a session, or watch one from “All sessions”.{/if}
         </p>
       {/if}
-      {#each sorted as s (s.id)}
-        <button class="card" class:current={s.id === selected} onclick={() => select(s.id)}>
-          <span class="card-title">{s.title || "Untitled session"}</span>
-          <span class="card-sub">{place(s.folder)}</span>
-          <span class="card-sub">{s.agent ?? "default agent"}{s.model ? " · " + s.model.split("/").pop() : ""}</span>
-          <span class="card-foot">
-            <span class="chip {s.status.split(' ')[0]}">{s.status}</span>
-            <span class="card-sub">{ago(s.updated)}</span>
-          </span>
-          {#if scope !== "chat" && s.managerTitle}<span class="card-sub manager">Jarvis chat: {s.managerTitle}</span>{/if}
-        </button>
-      {/each}
+      <div class="tree">
+        {#each tree as b (b.chat ?? "unmanaged")}
+          {@const key = b.chat ?? "unmanaged"}
+          <div class="branch">
+            <div class="root-row">
+              <button class="twist" title={collapsed[key] ? "Show its sessions" : "Hide its sessions"} onclick={() => (collapsed[key] = !collapsed[key])}>
+                {collapsed[key] ? "▸" : "▾"}
+              </button>
+              {#if b.chat}
+                <button class="node chat" class:current={b.chat === selected} title="Open this Jarvis chat's conversation" onclick={() => select(b.chat!)}>
+                  <span class="dot" class:working={b.working} class:needs-you={b.needsYou}></span>
+                  <span class="card-title">💬 {b.title}</span>
+                  <span class="card-sub">{b.items.length} session{b.items.length === 1 ? "" : "s"}</span>
+                </button>
+              {:else}
+                <span class="node unmanaged"><span class="card-title">{b.title}</span></span>
+              {/if}
+            </div>
+            {#if !collapsed[key]}
+              <ul class="children" class:managed={!!b.chat}>
+                {#each b.items as s, i (s.id)}
+                  <li class="leaf {s.status.split(' ')[0]}">
+                    <button class="node card" class:current={s.id === selected} onclick={() => select(s.id)}>
+                      <span class="card-title">{#if b.chat}<span class="step">{i + 1}</span>{/if}{s.title || "Untitled session"}</span>
+                      <span class="card-sub">{place(s.folder)} · {s.agent ?? "default agent"}{s.model ? " · " + s.model.split("/").pop() : ""}</span>
+                      <span class="card-foot">
+                        <span class="chip {s.status.split(' ')[0]}">{s.status}</span>
+                        <span class="card-sub">{ago(s.updated)}</span>
+                      </span>
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
+        {/each}
+      </div>
     </aside>
 
     <section>
@@ -218,17 +275,24 @@
           <span class="chip {detail.status.split(' ')[0]}">{detail.status}</span>
         </div>
         <div class="actions">
+          {#if chatSelected}
+            <button disabled={busy} title="Make this the chat the panel shows" onclick={() => act(() => api.attach(detail!.id, detail!.folder))}>Show in the panel</button>
+          {/if}
           {#if detail.status === "working" || detail.status === "waiting for permission"}
             <button class="danger" disabled={busy} onclick={() => act(() => api.workStop(detail!.id))}>Stop</button>
           {/if}
-          {#if detail.managerId}
+          {#if chatSelected}
+            <span class="card-sub">A Jarvis chat. Its conversation is below; its sessions are under it on the left.</span>
+          {:else if detail.managerId}
             <button disabled={busy} title="Jarvis stops reporting this session" onclick={() => act(() => api.workWatch(detail!.id, detail!.managerId!, false))}>Unwatch</button>
           {:else if snap?.session}
             <button disabled={busy} title="The current Jarvis chat manages it and reports when Jarvis's turns finish" onclick={() => act(() => api.workWatch(detail!.id, snap!.session!.id, true))}>Watch from this chat</button>
           {/if}
-          <button disabled={busy} title="Copies the session ID; paste it in OpenChamber" onclick={() => act(() => api.workOpenIn(detail!.id, detail!.folder, "openchamber"))}>Open in OpenChamber</button>
+          {#if !chatSelected}
+            <button disabled={busy} title="Copies the session ID; paste it in OpenChamber" onclick={() => act(() => api.workOpenIn(detail!.id, detail!.folder, "openchamber"))}>Open in OpenChamber</button>
+          {/if}
           <button disabled={busy} onclick={() => act(() => api.workOpenIn(detail!.id, detail!.folder, "copy"))}>Copy ID</button>
-          {#if selectedSession?.managerTitle}<span class="card-sub">Managed by the Jarvis chat “{selectedSession.managerTitle}”</span>{/if}
+          {#if !chatSelected && selectedSession?.managerTitle}<span class="card-sub">Managed by the Jarvis chat “{selectedSession.managerTitle}”</span>{/if}
         </div>
 
         {#each detail.pendingPermissions as p (p.id)}
@@ -245,7 +309,7 @@
         <div class="transcript" bind:this={transcript}>
           {#each detail.messages as m, i (m.time + ":" + i)}
             <div class="msg {m.from.replace(' ', '-')}">
-              <span class="who">{who[m.from] ?? m.from} <span class="t">{time(m.time)}</span></span>
+              <span class="who">{chatSelected && m.from === "agent" ? "Jarvis" : (who[m.from] ?? m.from)} <span class="t">{time(m.time)}</span></span>
               {#if m.text}<p class="text">{m.text}</p>{/if}
               {#if m.tools}
                 <ul class="tools">
@@ -258,6 +322,7 @@
           {#if detail.status === "working"}<p class="hint">Working…</p>{/if}
         </div>
 
+        {#if !chatSelected}
         <form class="composer" onsubmit={(e) => (e.preventDefault(), send())}>
           <textarea
             rows="2"
@@ -267,6 +332,9 @@
           ></textarea>
           <button class="primary" type="submit" disabled={busy || !draft.trim()}>Send</button>
         </form>
+        {:else}
+          <p class="note">Talk to this chat from the panel (voice or typing), so Jarvis answers aloud.</p>
+        {/if}
         {#if note}<p class="note">{note}</p>{/if}
       {/if}
     </section>
@@ -309,7 +377,7 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 300px 1fr;
+    grid-template-columns: 340px 1fr;
   }
   aside {
     border-right: 1px solid var(--border);
@@ -318,6 +386,120 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+  }
+  .tree {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .root-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .twist {
+    width: 18px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .node.chat,
+  .node.unmanaged {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    grid-template-rows: auto auto;
+    column-gap: 7px;
+    align-items: center;
+    text-align: left;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: transparent;
+    border-color: transparent;
+  }
+  .node.chat .card-sub {
+    grid-column: 2;
+  }
+  .node.unmanaged {
+    color: var(--muted);
+    display: block;
+  }
+  .node.chat:hover,
+  .node.chat.current {
+    background: var(--bg-raised);
+  }
+  .node.chat.current {
+    border-color: var(--accent-dim);
+  }
+  .dot {
+    grid-row: 1 / span 2;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--border);
+  }
+  .dot.working {
+    background: var(--accent);
+    box-shadow: 0 0 6px var(--accent);
+  }
+  .dot.needs-you {
+    background: var(--warn);
+  }
+  /* Tree lines: a vertical trunk from the chat, and a branch to each session. */
+  .children {
+    list-style: none;
+    margin: 0 0 0 26px;
+    padding: 0;
+  }
+  .leaf {
+    position: relative;
+    padding: 3px 0 3px 18px;
+  }
+  .leaf::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    border-left: 1.5px solid var(--border);
+  }
+  .leaf:last-child::before {
+    bottom: 50%;
+  }
+  .leaf::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 16px;
+    border-top: 1.5px solid var(--border);
+  }
+  .children.managed .leaf.working::after,
+  .children.managed .leaf.working::before {
+    border-color: var(--accent-dim);
+  }
+  .children.managed .leaf.waiting::after,
+  .children.managed .leaf.failed::after {
+    border-color: var(--warn);
+  }
+  .leaf .node.card {
+    width: 100%;
+  }
+  .step {
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    margin-right: 6px;
+    border-radius: 50%;
+    border: 1px solid var(--accent-dim);
+    color: var(--accent);
+    font-size: 10px;
+    font-weight: 700;
+    vertical-align: 1px;
   }
   .card {
     display: flex;

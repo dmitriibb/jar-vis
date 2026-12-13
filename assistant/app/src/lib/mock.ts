@@ -9,10 +9,10 @@ import type { Config, ModelStatus, Snapshot } from "./types";
 const now = Date.now();
 
 const mockWork = [
-  { id: "ses_w2", title: "fix the flaky retry test", folder: "C:/workspace/bug-123", agent: "build", model: "anthropic/claude-opus-5-5", status: "waiting for permission", updated: now - 30_000, managerId: "ses_mock123", managerTitle: "Checking the build" },
-  { id: "ses_w1", title: "read the retry docs", folder: "C:/workspace/bug-123", agent: "build", model: "openai/gpt-6-luna", status: "idle", updated: now - 120_000, managerId: "ses_mock123", managerTitle: "Checking the build" },
-  { id: "ses_w3", title: "deploy check for order-service", folder: "C:/workspace/order-service", agent: "build", model: "openai/gpt-6-luna", status: "working", updated: now - 10_000, managerId: "ses_mock456", managerTitle: "investigating bug 123" },
-  { id: "ses_w0", title: "my own refactoring", folder: "C:/workspace/billing-service", agent: "plan", model: null, status: "idle", updated: now - 7_200_000, managerId: null, managerTitle: null },
+  { id: "ses_w2", title: "fix the flaky retry test", folder: "C:/workspace/bug-123", agent: "build", model: "anthropic/claude-opus-5-5", status: "waiting for permission", updated: now - 30_000, created: now - 30_000 - 600_000, managerId: "ses_mock123", managerTitle: "Checking the build" },
+  { id: "ses_w1", title: "read the retry docs", folder: "C:/workspace/bug-123", agent: "build", model: "openai/gpt-6-luna", status: "idle", updated: now - 120_000, created: now - 120_000 - 600_000, managerId: "ses_mock123", managerTitle: "Checking the build" },
+  { id: "ses_w3", title: "deploy check for order-service", folder: "C:/workspace/order-service", agent: "build", model: "openai/gpt-6-luna", status: "working", updated: now - 10_000, created: now - 10_000 - 600_000, managerId: "ses_mock456", managerTitle: "investigating bug 123" },
+  { id: "ses_w0", title: "my own refactoring", folder: "C:/workspace/billing-service", agent: "plan", model: null, status: "idle", updated: now - 7_200_000, created: now - 7_200_000 - 600_000, managerId: null, managerTitle: null },
 ];
 
 let snapshot: Snapshot = {
@@ -171,7 +171,18 @@ export function install() {
           return { sessions: args.scope === "chat" ? all.filter((w) => w.managerId === args.chat) : all };
         }
         case "work_read": {
-          const w = mockWork.find((x) => x.id === args.id) ?? mockWork[0];
+          const w = mockWork.find((x) => x.id === args.id);
+          if (!w) {
+            return {
+              id: args.id, title: "Checking the build", folder: "C:/workspace", agent: "jarvis", model: "openai/gpt-6-luna", status: "idle", managerId: null, pendingPermissions: [],
+              messages: [
+                { from: "user", time: now - 700_000, text: "check how retries work, save it to a file, then have Opus fix the flaky test" },
+                { from: "agent", time: now - 690_000, text: "Plan: 1. Luna reads the retry docs. 2. It saves retry-notes.md. 3. Opus fixes the flaky test. Starting step 1." },
+                { from: "work update", time: now - 120_000, text: 'Work update: "read the retry docs" in bug-123 finished.' },
+                { from: "agent", time: now - 110_000, text: "The docs session finished: retries are per client. Starting the Opus session to fix the test." },
+              ],
+            };
+          }
           return {
             ...w,
             pendingPermissions: w.status === "waiting for permission" ? [{ id: "per_1", title: "bash: git push origin fix/retry" }] : [],

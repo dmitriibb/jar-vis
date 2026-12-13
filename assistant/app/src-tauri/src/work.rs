@@ -451,6 +451,7 @@ impl Work {
                 "managerId": manager,
                 "managerTitle": manager.map(|m| chat_titles.get(m).copied().unwrap_or("untitled")),
                 "updated": s.pointer("/time/updated").and_then(Value::as_f64).unwrap_or(0.0) as i64,
+                "created": s.pointer("/time/created").and_then(Value::as_f64).unwrap_or(0.0) as i64,
             }));
             if out.len() >= limit {
                 break;
