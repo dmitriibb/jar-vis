@@ -14,6 +14,8 @@ pub enum Kind {
     Finished,
     Failed,
     Permission,
+    /// A permission request Jarvis or a never-allow rule answered.
+    Decision,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,7 +88,10 @@ impl Store {
     /// Add a notification. An unread one of the same kind for the same session is replaced, so a session that
     /// finishes twice before the user looks shows once.
     pub fn add(&mut self, mut n: Notification) -> u64 {
-        self.items.retain(|o| !(o.session == n.session && o.kind == n.kind && !o.read));
+        // Each decision stays; other kinds replace an unread one of the same session.
+        if n.kind != Kind::Decision {
+            self.items.retain(|o| !(o.session == n.session && o.kind == n.kind && !o.read));
+        }
         self.next += 1;
         n.id = self.next;
         self.items.push(n);
@@ -104,7 +109,7 @@ impl Store {
         if summary.is_empty() {
             return;
         }
-        if let Some(n) = self.items.iter_mut().rev().find(|n| n.session == session && n.kind != Kind::Permission) {
+        if let Some(n) = self.items.iter_mut().rev().find(|n| n.session == session && matches!(n.kind, Kind::Finished | Kind::Failed)) {
             n.summary = Some(summary.to_string());
             self.save();
         }

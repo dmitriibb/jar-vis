@@ -3,7 +3,7 @@
 //!
 //! stdout carries the MCP protocol only; nothing else may print there.
 
-use jar_vis_lib::config::{config_path, Config};
+use jar_vis_lib::config::Config;
 use jar_vis_lib::work::{ListFilter, StartArgs, Work, CALLER_META};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -80,6 +80,19 @@ struct SendArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct AnswerArgs {
+    /// The session id.
+    id: String,
+    /// The request id from the permission request message.
+    request: String,
+    /// "allow" (this one time) or "reject".
+    decision: String,
+    /// One short sentence: why, in terms of the user's goal.
+    reason: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct IdArgs {
     /// The session id.
     id: String,
@@ -146,6 +159,11 @@ impl WorkTools {
         reply(self.work.watch(caller(&meta).as_deref(), &args.id, true).await)
     }
 
+    #[tool(description = "Answer a permission request in a session you manage, only when a \"Permission request:\" message from Jar-vis asks you to (the user turned that on in Settings → Work). allow = this one time; reject = no. Requests on the user's never-allow or always-ask lists are refused here.")]
+    async fn answer_permission(&self, meta: RequestMetaObject, Parameters(args): Parameters<AnswerArgs>) -> CallToolResult {
+        reply(self.work.answer_permission(caller(&meta).as_deref(), &args.id, &args.request, &args.decision, &args.reason).await)
+    }
+
     #[tool(description = "Stop managing a session. It keeps running; its updates no longer come here.")]
     async fn unwatch_session(&self, meta: RequestMetaObject, Parameters(args): Parameters<IdArgs>) -> CallToolResult {
         reply(self.work.watch(caller(&meta).as_deref(), &args.id, false).await)
@@ -157,16 +175,13 @@ impl ServerHandler for WorkTools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::from_build_env())
-            .with_instructions("The user's OpenCode work sessions. Jarvis runs work for the user: start sessions, send them instructions, read their replies and report. Never answer a session's permission requests; only the user does that.")
+            .with_instructions("The user's OpenCode work sessions. Jarvis runs work for the user: start sessions, send them instructions, read their replies and report. Answer a session's permission requests only when Jar-vis hands you one as a \"Permission request:\" message; otherwise the user answers them.")
     }
 }
 
 /// The app's settings, read without creating or changing the file.
 fn read_config() -> Config {
-    std::fs::read_to_string(config_path())
-        .ok()
-        .and_then(|text| toml::from_str(&text).ok())
-        .unwrap_or_default()
+    jar_vis_lib::config::read_saved().unwrap_or_default()
 }
 
 #[tokio::main]

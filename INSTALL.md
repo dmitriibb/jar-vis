@@ -67,6 +67,9 @@ something; the line says what) or `INFO`. The exit code is 1 when anything needs
 4. **Jar-vis setup** (`jarvis-setup setup`, built in step 2):
    - Data folder and projects folder, and `config.toml` (`%APPDATA%\jarvis\` on Windows,
      `~/Library/Application Support/jarvis/` on macOS) with the default hotkey, so the first-run wizard is skipped.
+     Its `[work]` section starts with you answering the permission requests of Jarvis's sessions
+     (`permissions = "me"`), a never-allow list (force pushes, recursive deletes) and an always-ask list (anything
+     outside a session's folder); change them in Settings → Work.
    - Memory: writes `compose.yaml` and a `.env` with a generated database password and token into `<data>/db/`, builds
      the `jarvis-knowledge:local` image when its sources changed, starts Postgres and the memory service, and waits
      until they answer. The first start also downloads the 65 MB embedding model inside the container. Then it indexes

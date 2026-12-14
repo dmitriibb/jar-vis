@@ -15,6 +15,7 @@
     ["opencode", "OpenCode"],
     ["persona", "Personality & pet"],
     ["memory", "Memory"],
+    ["work", "Work"],
     ["advanced", "Advanced"],
   ] as const;
 
@@ -31,6 +32,11 @@
   // JSON of the config as last saved, to tell edits from echoes.
   let saved = "";
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** One pattern per line, blank lines dropped. */
+  function lines(text: string): string[] {
+    return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  }
 
   onMount(() => {
     const unlisten = [
@@ -400,6 +406,50 @@
           <button onclick={() => (api.resyncPersonas(), refreshPersonas())}>Re-sync agents & skills</button>
           <span class="muted">Reinstalls the personalities and skills into opencode's global config and tells opencode to reload them.</span>
         </div>
+      {:else if tab === "work"}
+        <h2>Work</h2>
+        <p class="lead">
+          Sessions Jarvis starts or watches for you. When one of them asks for a permission during work Jarvis gave it,
+          this decides who answers. Sessions you drive yourself in OpenChamber always ask you.
+        </p>
+        <div class="field">
+          <span>Who answers permission requests</span>
+          <label class="check">
+            <input type="radio" name="work-permissions" value="me" bind:group={config.work.permissions} />
+            Me: the bell, the Work window and OpenChamber show them, and I answer
+          </label>
+          <label class="check">
+            <input type="radio" name="work-permissions" value="jarvis" bind:group={config.work.permissions} />
+            Jarvis decides, by the goal I gave it, and tells me what it chose and why (it only allows once, never "always")
+          </label>
+        </div>
+        <label class="field">
+          <span>Never allow</span>
+          <textarea
+            rows="5"
+            spellcheck="false"
+            value={config.work.never_allow.join("\n")}
+            oninput={(e) => (config!.work.never_allow = lines(e.currentTarget.value))}
+          ></textarea>
+          <small>
+            Rejected at once, with nobody asked, when Jarvis decides. One pattern per line; <code>*</code> is any text.
+            A pattern matches the command or file (<code>rm -rf *</code>, <code>*.env</code>), the kind of request
+            (<code>bash</code>, <code>edit</code>, <code>external_directory</code>) or both (<code>bash: git push*</code>).
+          </small>
+        </label>
+        <label class="field">
+          <span>Always ask</span>
+          <textarea
+            rows="4"
+            spellcheck="false"
+            value={config.work.always_ask.join("\n")}
+            oninput={(e) => (config!.work.always_ask = lines(e.currentTarget.value))}
+          ></textarea>
+          <small>
+            Always come to you, even when Jarvis decides. Same patterns. Never allow wins when both match.
+            <code>external_directory</code> means anything outside the session's folder.
+          </small>
+        </label>
       {:else if tab === "memory"}
         <Memory {memory} enabled={config.memory.enabled} />
       {:else if tab === "advanced"}
@@ -505,6 +555,11 @@
   }
   .field input[type="text"],
   .field input[type="password"],
+  .lead {
+    margin: 0 0 12px;
+    color: var(--muted);
+    line-height: 1.45;
+  }
   .field textarea,
   .field select {
     width: 100%;

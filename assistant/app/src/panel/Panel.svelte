@@ -24,7 +24,7 @@
   /** How many work sessions the current chat manages. */
   let managed = $state(0);
   const chatId = $derived(snap?.session?.id ?? null);
-  const chatNeedsYou = $derived((snap?.notifications ?? []).some((n) => n.chat === chatId && !n.read && n.kind !== "finished"));
+  const chatNeedsYou = $derived((snap?.notifications ?? []).some((n) => n.chat === chatId && !n.read && (n.kind === "permission" || n.kind === "failed")));
 
   async function countManaged() {
     if (!chatId || !snap?.backend) {
@@ -130,7 +130,7 @@
     api.openNotification(id);
   }
 
-  const kindLabel = { finished: "finished", failed: "failed", permission: "needs your permission" } as const;
+  const kindLabel = { finished: "finished", failed: "failed", permission: "needs your permission", decision: "permission answered" } as const;
 
   function toggleTasks() {
     closeMenus("tasks");
@@ -410,7 +410,7 @@
             </div>
           {/if}
           {#each snap?.notifications ?? [] as n (n.id)}
-            <button class="note" class:unread={!n.read} class:needs-you={n.kind !== "finished"} onclick={() => openNotification(n.id)}>
+            <button class="note" class:unread={!n.read} class:needs-you={n.kind === "permission" || n.kind === "failed"} onclick={() => openNotification(n.id)}>
               <span class="row-title">{n.sessionTitle} <span class="kind">{kindLabel[n.kind]}</span></span>
               {#if n.summary}<span class="note-text">{n.summary}</span>{:else if n.kind !== "finished"}<span class="note-text">{n.text}</span>{/if}
               <span class="row-sub">{ago(n.time)}</span>

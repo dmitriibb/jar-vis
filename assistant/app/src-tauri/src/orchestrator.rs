@@ -103,11 +103,13 @@ struct Outgoing {
     metadata: Option<serde_json::Value>,
     /// The work session a work update is about.
     work: Option<String>,
+    /// Shown as an update from Jar-vis (a work update or a permission request), not as the user's words.
+    update: bool,
 }
 
 impl Outgoing {
     fn user(text: String) -> Self {
-        Self { text, wire: None, scheduled: false, metadata: None, work: None }
+        Self { text, wire: None, scheduled: false, metadata: None, work: None, update: false }
     }
 }
 
@@ -155,8 +157,11 @@ pub struct Orchestrator {
     schedule: Schedule,
     /// Scheduled prompts running in sessions other than the current one: id -> title.
     background: HashMap<String, String>,
-    /// Of those, the Jarvis chats answering a work update: chat id -> work session id.
-    background_work: HashMap<String, String>,
+    /// Of those, the Jarvis chats answering a work update or a permission request: chat id -> the work session
+    /// whose notification gets the answer as its summary (None for a permission request).
+    background_work: HashMap<String, Option<String>>,
+    /// Permission requests handed to Jarvis to decide: request id -> (work session, its title, managing chat).
+    forwarded: HashMap<String, (String, String, String)>,
     /// The work session the running turn's work update is about.
     own_work: Option<String>,
     notes: notify::Store,
@@ -196,6 +201,7 @@ impl Orchestrator {
             schedule: Schedule::load(),
             background: HashMap::new(),
             background_work: HashMap::new(),
+            forwarded: HashMap::new(),
             own_work: None,
             notes: notify::Store::load(),
             history: Vec::new(),
@@ -720,7 +726,7 @@ impl Orchestrator {
                     transcript: item.text,
                     pending: true,
                     scheduled: item.scheduled,
-                    work_update: item.work.is_some(),
+                    work_update: item.update,
                     time: now_ms(),
                     ..Default::default()
                 });
@@ -818,7 +824,7 @@ impl Orchestrator {
         tracing::info!("scheduled task {} is due in session {}", task.id, task.session.id);
         let wire = schedule::wire_prompt(&task, now_ms());
         if self.is_current(&task.session.id) {
-            let item = Outgoing { text: task.prompt.clone(), wire: Some(wire), scheduled: true, metadata: None, work: None };
+            let item = Outgoing { text: task.prompt.clone(), wire: Some(wire), scheduled: true, metadata: None, work: None, update: false };
             if self.turn_active {
                 self.queue.push_back(item);
             } else {
@@ -1175,9 +1181,7 @@ impl Orchestrator {
             BackendEvent::PermissionAsked(request) if !self.is_current(&request.session) => {
                 self.on_work_permission(request).await;
             }
-            BackendEvent::PermissionReplied { id, .. } => {
-                self.notes.resolve_permission(&id);
-            }
+            BackendEvent::PermissionReplied { id, .. } => self.on_permission_replied(&id),
             _ => return,
         }
         self.publish();
@@ -1224,13 +1228,22 @@ impl Orchestrator {
         });
         let text = crate::work::update_text(id, &title, &folder, &turn, error.as_deref());
         let metadata = serde_json::json!({ "jarvis": { "workUpdate": true, "session": id } });
-        self.send_work_update(&chat, text, metadata, id).await;
+        self.send_work_update(&chat, text, metadata, Some(id)).await;
     }
 
-    async fn send_work_update(&mut self, chat: &str, text: String, metadata: serde_json::Value, work: &str) {
+    /// Hand a Jarvis chat a message from Jar-vis: a work update (`work` is the session whose notification gets
+    /// Jarvis's answer) or a permission request (`work` None).
+    async fn send_work_update(&mut self, chat: &str, text: String, metadata: serde_json::Value, work: Option<&str>) {
         if self.is_current(chat) {
             let headline = crate::work::update_headline(&text).unwrap_or("Work update").to_string();
-            let item = Outgoing { text: headline, wire: Some(text), scheduled: false, metadata: Some(metadata), work: Some(work.to_string()) };
+            let item = Outgoing {
+                text: headline,
+                wire: Some(text),
+                scheduled: false,
+                metadata: Some(metadata),
+                work: work.map(str::to_string),
+                update: true,
+            };
             if self.turn_active {
                 self.queue.push_back(item);
             } else {
@@ -1255,29 +1268,78 @@ impl Orchestrator {
                 self.voice_sessions.insert(chat.to_string());
                 let title = info.title.as_deref().map(crate::backend::display_title).unwrap_or("another chat").to_string();
                 self.background.insert(chat.to_string(), title);
-                self.background_work.insert(chat.to_string(), work.to_string());
+                self.background_work.insert(chat.to_string(), work.map(str::to_string));
             }
             Err(e) => self.app.toast(ToastLevel::Error, format!("Could not tell Jarvis that a session finished: {e:#}")),
         }
     }
 
-    /// A managed session asks for a permission during a turn Jarvis gave it. Only the user answers.
+    /// A managed session asks for a permission during a turn Jarvis gave it. Depending on Settings → Work and the
+    /// user's lists: rejected at once (never allow), the user's to answer (always ask, or the user decides), or
+    /// handed to the managing Jarvis chat to decide.
     async fn on_work_permission(&mut self, request: PermissionRequest) {
         let Some((info, chat, _)) = self.jarvis_turn(&request.session).await else { return };
         let title = info.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "a work session".to_string());
+        let rules = self.cfg().work;
+        let rule = crate::work::permission_rule(&request, &rules);
+        let note = |kind: Kind, text: String, request: Option<String>| Notification {
+            id: 0,
+            kind,
+            session: info.id.clone(),
+            session_title: title.clone(),
+            chat: chat.clone(),
+            text,
+            summary: None,
+            request,
+            time: now_ms(),
+            read: false,
+        };
+        match (rules.jarvis_decides(), rule) {
+            (true, crate::work::Rule::NeverAllow(pattern)) => {
+                if let Err(e) = self.backend().reply_permission(&info.as_ref(), &request.id, PermissionReply::Reject).await {
+                    tracing::warn!("could not reject {}: {e:#}", request.id);
+                    return;
+                }
+                tracing::info!("rejected {} in {} by the never-allow rule {pattern}", request.id, info.id);
+                self.notes.add(note(Kind::Decision, format!("Rejected automatically (never allow: {pattern}): {}", request.title), None));
+                self.speak(&format!("I rejected a request in {title}. It is on your never allow list."));
+            }
+            (true, crate::work::Rule::Free) => {
+                let folder = info.directory.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let text = crate::work::permission_text(&info.id, &title, &folder, &request);
+                let metadata = serde_json::json!({ "jarvis": { "permissionRequest": request.id, "session": info.id } });
+                self.forwarded.insert(request.id.clone(), (info.id.clone(), title.clone(), chat.clone()));
+                self.send_work_update(&chat, text, metadata, None).await;
+            }
+            (jarvis, rule) => {
+                let why = match (&rule, jarvis) {
+                    (crate::work::Rule::AlwaysAsk(p), true) => format!(" (always ask: {p})"),
+                    _ => String::new(),
+                };
+                self.notes.add(note(Kind::Permission, format!("{}{why}", request.title), Some(request.id.clone())));
+                self.speak(&format!("The session {title} needs your permission."));
+            }
+        }
+    }
+
+    /// A permission request was answered. If Jarvis decided it, show its decision and reason.
+    fn on_permission_replied(&mut self, id: &str) {
+        self.notes.resolve_permission(id);
+        let Some((session, title, chat)) = self.forwarded.remove(id) else { return };
+        let Some(d) = crate::work::find_decision(&crate::work::decisions_path(), id) else { return };
+        let verb = if d.decision == "allow" { "Jarvis allowed" } else { "Jarvis rejected" };
         self.notes.add(Notification {
             id: 0,
-            kind: Kind::Permission,
-            session: request.session.clone(),
-            session_title: title.clone(),
+            kind: Kind::Decision,
+            session,
+            session_title: title,
             chat,
-            text: request.title.clone(),
+            text: format!("{verb} a request: {}", d.reason),
             summary: None,
-            request: Some(request.id.clone()),
+            request: None,
             time: now_ms(),
             read: false,
         });
-        self.speak(&format!("The session {title} needs your permission."));
     }
 
     /// Open the Work window at the notification's session.
@@ -1292,8 +1354,9 @@ impl Orchestrator {
         let Ok(Some(info)) = self.backend().get_session(session_id).await else { return };
         let work = self.background_work.remove(session_id);
         match self.backend().last_assistant_text(&info.as_ref()).await {
-            // Jarvis answered a work update in a chat that is not on screen: its answer is the report.
+            // Jarvis answered a work update or a permission request in a chat that is not on screen.
             Ok(text) if work.is_some() => {
+                let work = work.flatten();
                 let answer = reply::split(&text, self.cfg().tts.max_spoken_chars);
                 if let Some(work) = &work {
                     self.notes.set_summary(work, &answer.summary);

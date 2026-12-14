@@ -125,7 +125,7 @@ export interface WorkFocus {
 
 export interface WorkNotification {
   id: number;
-  kind: "finished" | "failed" | "permission";
+  kind: "finished" | "failed" | "permission" | "decision";
   /** The work session it is about. */
   session: string;
   sessionTitle: string;
@@ -208,6 +208,8 @@ export interface Config {
   };
   models: { dir: string };
   memory: { enabled: boolean };
+  /** Work sessions Jarvis manages: who answers their permission requests, and the lists Jarvis cannot override. */
+  work: { permissions: "me" | "jarvis"; never_allow: string[]; always_ask: string[] };
   log: { level: string };
 }
 

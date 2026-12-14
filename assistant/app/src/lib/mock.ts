@@ -105,6 +105,7 @@ let config: Config = {
   ui: { panel_auto_show: true, panel_auto_hide_seconds: 0, stream_text: false, sleep_after_minutes: 10, pet_mic_button: false },
   models: { dir: "" },
   memory: { enabled: true },
+  work: { permissions: "me", never_allow: ["git push --force*", "git push -f*", "git push *--force*", "rm -rf *", "Remove-Item * -Recurse*"], always_ask: ["external_directory"] },
   log: { level: "info" },
 };
 

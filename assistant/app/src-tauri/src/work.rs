@@ -17,7 +17,8 @@ use crate::backend::opencode::server::{self, Conn};
 
 use crate::backend::{display_title, ModelInfo, ModelRef};
 use crate::chats::with_jarvis;
-use crate::config::{Config, OpencodeCfg};
+use crate::backend::{PermissionReply, PermissionRequest};
+use crate::config::{Config, OpencodeCfg, WorkCfg};
 
 /// The MCP server's name in OpenCode; its tools are called `jarvis_work_<tool>`.
 pub const MCP_NAME: &str = "jarvis_work";
@@ -309,10 +310,111 @@ pub fn update_text(id: &str, title: &str, folder: &str, turn: &crate::backend::T
     text
 }
 
-/// The panel's line for a work update: its first line.
+/// Starts every permission request Jar-vis hands to Jarvis.
+pub const PERMISSION_PREFIX: &str = "Permission request:";
+
+/// The panel's line for a work update or a permission request: its first line.
 pub fn update_headline(text: &str) -> Option<&str> {
     let text = text.trim_start();
-    text.starts_with(UPDATE_PREFIX).then(|| text.lines().next().unwrap_or(text).trim())
+    (text.starts_with(UPDATE_PREFIX) || text.starts_with(PERMISSION_PREFIX)).then(|| text.lines().next().unwrap_or(text).trim())
+}
+
+// ---- permission requests ---------------------------------------------------------
+
+/// What the user's lists say about a permission request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rule {
+    /// On the never-allow list: rejected at once, nobody asked.
+    NeverAllow(String),
+    /// On the always-ask list: it goes to the user.
+    AlwaysAsk(String),
+    /// On neither list: Jarvis may decide, when the user lets it.
+    Free,
+}
+
+/// `*` is any text, `?` one character; case is ignored.
+pub fn glob(pattern: &str, text: &str) -> bool {
+    fn go(p: &[char], t: &[char]) -> bool {
+        match p.split_first() {
+            None => t.is_empty(),
+            Some(('*', rest)) => (0..=t.len()).any(|i| go(rest, &t[i..])),
+            Some(('?', rest)) => !t.is_empty() && go(rest, &t[1..]),
+            Some((c, rest)) => t.first().is_some_and(|x| x == c) && go(rest, &t[1..]),
+        }
+    }
+    let p: Vec<char> = pattern.trim().to_lowercase().chars().collect();
+    let t: Vec<char> = text.trim().to_lowercase().chars().collect();
+    !p.is_empty() && go(&p, &t)
+}
+
+/// Check a request against the lists. A pattern matches its kind (`bash`), any of its targets (the command or
+/// file), or `kind: target`. Never-allow wins over always-ask.
+pub fn permission_rule(req: &PermissionRequest, cfg: &WorkCfg) -> Rule {
+    let mut subjects = vec![req.kind.clone()];
+    for target in &req.patterns {
+        subjects.push(target.clone());
+        subjects.push(format!("{}: {target}", req.kind));
+    }
+    let hit = |list: &[String]| list.iter().find(|p| subjects.iter().any(|s| glob(p, s))).cloned();
+    if let Some(p) = hit(&cfg.never_allow) {
+        return Rule::NeverAllow(p);
+    }
+    if let Some(p) = hit(&cfg.always_ask) {
+        return Rule::AlwaysAsk(p);
+    }
+    Rule::Free
+}
+
+/// The message that hands a permission request to the managing Jarvis chat.
+pub fn permission_text(id: &str, title: &str, folder: &str, req: &PermissionRequest) -> String {
+    let targets = if req.patterns.is_empty() { "none listed".to_string() } else { req.patterns.join(" | ") };
+    format!(
+        "{PERMISSION_PREFIX} \"{title}\" in {folder} asks: {}.\n\nSession id: {id}. Request id: {}. Kind: {}. \
+         Targets: {}.\n\nThe user lets you decide. Allow it once if it is needed for the goal they gave and is safe; \
+         reject it otherwise. Read the session first if you are unsure what it is doing. Answer with \
+         answer_permission, then say your decision and the reason in one short sentence.",
+        req.title,
+        req.id,
+        req.kind,
+        cut(&targets, 600),
+    )
+}
+
+/// A decision Jarvis made, kept so the app can show it with its reason.
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub struct Decision {
+    pub request: String,
+    pub session: String,
+    /// `allow` or `reject`.
+    pub decision: String,
+    pub reason: String,
+    pub time: i64,
+}
+
+pub fn decisions_path() -> PathBuf {
+    crate::config::config_dir().join("work-decisions.jsonl")
+}
+
+/// Append a decision; the file keeps the newest 200.
+pub fn record_decision(path: &Path, d: &Decision) {
+    let mut lines: Vec<String> = std::fs::read_to_string(path).unwrap_or_default().lines().map(str::to_string).collect();
+    if let Ok(line) = serde_json::to_string(d) {
+        lines.push(line);
+    }
+    let start = lines.len().saturating_sub(200);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, lines[start..].join("\n") + "\n");
+}
+
+pub fn find_decision(path: &Path, request: &str) -> Option<Decision> {
+    std::fs::read_to_string(path)
+        .ok()?
+        .lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str::<Decision>(l).ok())
+        .find(|d| d.request == request)
 }
 
 // ---- the tools ----------------------------------------------------------------
@@ -348,6 +450,7 @@ pub struct Work {
     data: Option<PathBuf>,
     /// The provider of Jarvis's own model, preferred when a model name is ambiguous.
     provider: Option<String>,
+    rules: WorkCfg,
 }
 
 impl Work {
@@ -361,6 +464,7 @@ impl Work {
             projects: config.workspace_dir(),
             data: config.has_data_dir().then(|| config.data_dir()),
             provider: ModelRef::parse(&config.opencode.model).map(|m| m.provider_id),
+            rules: config.work.clone(),
         }
     }
 
@@ -576,6 +680,49 @@ impl Work {
         Ok(json!({ "id": id, "stopped": was_running, "note": if was_running { "Stopped." } else { "It was not working." } }))
     }
 
+    /// Jarvis answers a permission request in a session it manages, when the user lets it (Settings → Work).
+    /// The lists are checked here again: the model never gets past them.
+    pub async fn answer_permission(&self, caller: Option<&str>, id: &str, request: &str, decision: &str, reason: &str) -> Result<Value> {
+        // The setting may have changed since this process started: read it again.
+        let rules = crate::config::read_saved().map(|c| c.work).unwrap_or_else(|| self.rules.clone());
+        if !rules.jarvis_decides() {
+            bail!("the user answers permission requests themselves (Settings → Work); tell them the session is waiting");
+        }
+        let Some(me) = caller else { bail!("the calling session is unknown") };
+        let reason = reason.trim();
+        if reason.is_empty() {
+            bail!("give a short reason");
+        }
+        let reply = match decision.trim().to_lowercase().as_str() {
+            "allow" | "once" => PermissionReply::Once,
+            "reject" | "deny" => PermissionReply::Reject,
+            other => bail!("decision must be allow or reject, not \"{other}\""),
+        };
+        let conn = self.conn().await?;
+        let c = self.client(&conn);
+        let session = self.session(&c, id).await?;
+        let id = session.get("id").and_then(Value::as_str).unwrap_or(id).to_string();
+        if managed_by(&session) != Some(me) {
+            bail!("you do not manage {id}, so its permissions are not yours to answer");
+        }
+        let pending = c.pending_permissions(&id).await?;
+        let Some(req) = pending.iter().find(|p| p.id == request.trim()) else {
+            bail!("{id} has no pending request {request}; it may have been answered already");
+        };
+        match permission_rule(req, &rules) {
+            Rule::NeverAllow(p) => bail!("this request matches the never-allow rule \"{p}\"; Jar-vis rejects it, not you"),
+            Rule::AlwaysAsk(p) => bail!("this request matches the always-ask rule \"{p}\"; only the user answers it"),
+            Rule::Free => {}
+        }
+        c.reply_permission(&id, &req.id, reply).await?;
+        let word = if reply == PermissionReply::Once { "allow" } else { "reject" };
+        record_decision(
+            &decisions_path(),
+            &Decision { request: req.id.clone(), session: id.clone(), decision: word.into(), reason: reason.into(), time: now_ms() },
+        );
+        Ok(json!({ "id": id, "request": req.id, "decision": word }))
+    }
+
     /// Start (`on`) or stop managing a session.
     pub async fn watch(&self, caller: Option<&str>, id: &str, on: bool) -> Result<Value> {
         let Some(me) = caller else {
@@ -674,6 +821,69 @@ mod tests {
         let failed = update_text("ses_w", "fix", "bug-123", &crate::backend::TurnInfo::default(), Some("rate limited"));
         assert!(failed.contains("fix\" in bug-123 failed.") && failed.contains("Error: rate limited") && failed.contains("no text reply"));
         assert_eq!(update_headline("what is two plus two"), None);
+    }
+
+    #[test]
+    fn globs() {
+        assert!(glob("git push*", "git push origin fix/retry"));
+        assert!(glob("GIT PUSH*", "git push"));
+        assert!(glob("rm -rf *", "rm -rf build"));
+        assert!(!glob("rm -rf *", "rm -r build"));
+        assert!(glob("*.env", "C:/projects/bug-123/.env"));
+        assert!(glob("git push *--force*", "git push origin main --force-with-lease"));
+        assert!(glob("ba?h", "bash"));
+        assert!(!glob("", "anything"));
+        assert!(!glob("git push", "git push origin"), "no star means the whole text");
+    }
+
+    #[test]
+    fn permission_rules() {
+        let cfg = WorkCfg::default();
+        let req = |kind: &str, target: &str| PermissionRequest {
+            id: "per_1".into(),
+            session: "ses_w".into(),
+            kind: kind.into(),
+            title: format!("{kind}: {target}"),
+            patterns: vec![target.into()],
+        };
+        assert_eq!(permission_rule(&req("bash", "git push --force origin main"), &cfg), Rule::NeverAllow("git push --force*".into()));
+        assert_eq!(permission_rule(&req("bash", "rm -rf node_modules"), &cfg), Rule::NeverAllow("rm -rf *".into()));
+        assert_eq!(permission_rule(&req("external_directory", "D:/other/*"), &cfg), Rule::AlwaysAsk("external_directory".into()));
+        assert_eq!(permission_rule(&req("bash", "git push origin fix/retry"), &cfg), Rule::Free);
+        assert_eq!(permission_rule(&req("edit", "C:/projects/bug-123/news.md"), &cfg), Rule::Free);
+        let mut mine = cfg.clone();
+        mine.always_ask.push("bash: git push*".into());
+        mine.never_allow.push("*.env".into());
+        assert_eq!(permission_rule(&req("bash", "git push origin fix/retry"), &mine), Rule::AlwaysAsk("bash: git push*".into()));
+        assert_eq!(permission_rule(&req("edit", "C:/x/.env"), &mine), Rule::NeverAllow("*.env".into()));
+        // Never-allow wins when both match.
+        mine.always_ask.push("rm *".into());
+        assert_eq!(permission_rule(&req("bash", "rm -rf build"), &mine), Rule::NeverAllow("rm -rf *".into()));
+    }
+
+    #[test]
+    fn permission_text_and_decision_log() {
+        let req = PermissionRequest {
+            id: "per_7".into(),
+            session: "ses_w".into(),
+            kind: "bash".into(),
+            title: "bash: git push origin fix/retry".into(),
+            patterns: vec!["git push origin fix/retry".into()],
+        };
+        let text = permission_text("ses_w", "fix the flaky test", "bug-123", &req);
+        assert_eq!(update_headline(&text), Some("Permission request: \"fix the flaky test\" in bug-123 asks: bash: git push origin fix/retry."));
+        assert!(text.contains("Request id: per_7.") && text.contains("answer_permission"));
+
+        let path = std::env::temp_dir().join(format!("jarvis-decisions-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(find_decision(&path, "per_7"), None);
+        let d = |req: &str, decision: &str| Decision { request: req.into(), session: "ses_w".into(), decision: decision.into(), reason: "needed".into(), time: 1 };
+        record_decision(&path, &d("per_7", "reject"));
+        record_decision(&path, &d("per_8", "allow"));
+        record_decision(&path, &d("per_7", "allow"));
+        assert_eq!(find_decision(&path, "per_7").unwrap().decision, "allow", "the newest wins");
+        assert_eq!(find_decision(&path, "per_8").unwrap().decision, "allow");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

@@ -29,6 +29,7 @@ pub struct Config {
     pub ui: UiCfg,
     pub models: ModelsCfg,
     pub memory: MemoryCfg,
+    pub work: WorkCfg,
     pub log: LogCfg,
 }
 
@@ -263,6 +264,36 @@ impl Default for MemoryCfg {
     }
 }
 
+/// OpenCode work sessions that Jarvis manages.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct WorkCfg {
+    /// Who answers permission requests in sessions Jarvis manages, during turns Jarvis started: `me` or `jarvis`.
+    pub permissions: String,
+    /// Requests matching one of these are rejected at once, with nobody asked. Patterns match the request's
+    /// command or file (`*` is any text), its kind (`bash`, `edit`, `external_directory`), or `kind: target`.
+    pub never_allow: Vec<String>,
+    /// Requests matching one of these always go to the user, even when Jarvis decides.
+    pub always_ask: Vec<String>,
+}
+
+impl Default for WorkCfg {
+    fn default() -> Self {
+        let v = |items: &[&str]| items.iter().map(|s| s.to_string()).collect();
+        Self {
+            permissions: "me".into(),
+            never_allow: v(&["git push --force*", "git push -f*", "git push *--force*", "rm -rf *", "Remove-Item * -Recurse*"]),
+            always_ask: v(&["external_directory"]),
+        }
+    }
+}
+
+impl WorkCfg {
+    pub fn jarvis_decides(&self) -> bool {
+        self.permissions == "jarvis"
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LogCfg {
@@ -323,6 +354,13 @@ impl Config {
     pub fn validate(&mut self) -> Vec<String> {
         let mut fixed = Vec::new();
         let d = Config::default();
+        if !matches!(self.work.permissions.as_str(), "me" | "jarvis") {
+            fixed.push(format!("work.permissions \"{}\" is not \"me\" or \"jarvis\", using \"me\"", self.work.permissions));
+            self.work.permissions = d.work.permissions.clone();
+        }
+        for list in [&mut self.work.never_allow, &mut self.work.always_ask] {
+            list.retain(|p| !p.trim().is_empty());
+        }
         if !(0.5..=2.0).contains(&self.tts.speed) {
             fixed.push(format!("tts.speed {} is out of range, using {}", self.tts.speed, d.tts.speed));
             self.tts.speed = d.tts.speed;
@@ -390,6 +428,13 @@ pub struct Loaded {
     pub warnings: Vec<String>,
     /// True when no config file existed yet.
     pub created: bool,
+}
+
+/// The saved settings, read without creating or changing the file; None when there is none or it does not parse.
+pub fn read_saved() -> Option<Config> {
+    let mut config: Config = toml::from_str(&std::fs::read_to_string(config_path()).ok()?).ok()?;
+    config.validate();
+    Some(config)
 }
 
 pub fn load() -> Loaded {

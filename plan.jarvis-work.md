@@ -127,8 +127,22 @@ tools, and they run without asking.
 | `stop_session` | Abort the current turn. |
 | `watch_session` / `unwatch_session` | Start or stop managing an existing session, for example one the user started in OpenChamber. |
 
-Not a tool on purpose: **answering permissions.** Jarvis tells the user a session waits for a permission, but only
-the user approves it, in the Work window or in OpenChamber.
+**Answering permissions** (added 2026-12-14 at the user's request; the first design left it out). Settings → Work
+chooses who answers permission requests that come up in turns Jarvis started in sessions it manages:
+
+- `me` (default): the user, through the bell, the Work window or OpenChamber.
+- `jarvis`: Jar-vis checks the request against two lists the model cannot override, then:
+  - **never allow** (defaults: force pushes, `rm -rf`, recursive `Remove-Item`): Jar-vis rejects it at once, adds a
+    notification and says so;
+  - **always ask** (default: `external_directory`, anything outside the session's folder): it goes to the user;
+  - anything else: Jar-vis sends the managing chat a "Permission request: …" message, and Jarvis answers with the
+    tool `answer_permission` (allow once or reject, with a reason). The tool reads the settings again and refuses
+    requests on either list and sessions the chat does not manage. Each decision goes to
+    `work-decisions.jsonl` in the settings folder, and the app turns it into a "permission answered" notification
+    with the reason.
+
+Patterns: `*` is any text, case is ignored; a pattern matches the request's kind (`bash`, `edit`), any target
+(the command or file) or `kind: target`. Never allow wins over always ask.
 
 ### 5.3 Links: which Jarvis chat manages what
 
@@ -244,7 +258,7 @@ Each step is tested with unit tests and previews. The app is reinstalled only wh
 
 ## 8. Out of scope
 
-- Jarvis approving permissions.
+- Jarvis choosing "always" for a permission; it only allows once.
 - Sub-agent (child) sessions; only top-level sessions are listed.
 - macOS (P7 of the v2 plan).
 
