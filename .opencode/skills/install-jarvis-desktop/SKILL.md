@@ -7,6 +7,10 @@ description: Install, upgrade, check, repair or uninstall Jarvis Desktop (Jar-vi
 
 Follow `INSTALL.md` at the repository root exactly. It is the source of truth; this skill only says how to drive it.
 
+**To update or upgrade** a copy that is already installed ("update Jarvis", "do update"), follow `UPDATING.md`
+instead: it finds the installed version, reads what changed in `CHANGELOG.md`, does each version's extra steps and
+runs the same install script. Steps 3 to 5 below apply to that run too.
+
 1. Read `INSTALL.md` in full before running anything.
 2. From the repository root, run the install script for this platform:
    - Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-desktop-windows.ps1`

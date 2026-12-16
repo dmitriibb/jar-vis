@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
-    /// The Jar-vis data folder: notes, models, personality overrides, pets and
+    /// The Jar-vis data folder: notes, models, agent overrides, pets and
     /// (later) the memory database. Empty until the user has chosen one.
     pub data_dir: String,
     /// v1 home folder (`assistant/`, `sessions/`, `models/`). Only read to migrate
@@ -136,7 +136,7 @@ pub struct OpencodeCfg {
     pub workspace_dir: String,
     /// Model for Jar-vis sessions as `provider/id`. Empty uses opencode's default.
     pub model: String,
-    /// Agent for new workspace sessions; empty keeps the chosen personality.
+    /// Agent for new workspace sessions; empty uses the Jarvis agent.
     pub agent: String,
     /// Thinking level (opencode model variant) for Jar-vis sessions, such as
     /// `low`. Empty uses the model's default.
@@ -163,14 +163,13 @@ impl Default for OpencodeCfg {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct PersonaCfg {
-    /// File stem in `assistant/agents`.
-    pub active: String,
+    /// Pet skin: a folder in the data folder's `pets/`.
     pub pet: String,
 }
 
 impl Default for PersonaCfg {
     fn default() -> Self {
-        Self { active: "jarvis".into(), pet: "default".into() }
+        Self { pet: "default".into() }
     }
 }
 
@@ -336,7 +335,7 @@ impl Config {
         self.data_dir().join("notes")
     }
 
-    /// Personality overrides; the bundled personalities apply otherwise.
+    /// Overrides of the bundled Jarvis agent and its rules.
     pub fn agents_dir(&self) -> PathBuf {
         self.data_dir().join("agents")
     }
@@ -383,9 +382,6 @@ impl Config {
         if self.tts.voice.trim().is_empty() {
             self.tts.voice = d.tts.voice;
         }
-        if self.persona.active.trim().is_empty() {
-            self.persona.active = d.persona.active;
-        }
         if self.persona.pet.trim().is_empty() {
             self.persona.pet = d.persona.pet;
         }
@@ -420,6 +416,42 @@ pub fn log_dir() -> PathBuf {
 
 pub fn config_path() -> PathBuf {
     config_dir().join("config.toml")
+}
+
+/// This build's Jar-vis version (CHANGELOG.md, UPDATING.md).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// What `jarvis-setup setup` installed last: `installed.json` next to `config.toml`. Version 0.1.0 did not write
+/// it, so a missing file means 0.1.0.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Installed {
+    pub version: String,
+    /// The checkout's commit, when it was installed from a Git checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+}
+
+pub fn installed_path() -> PathBuf {
+    config_dir().join("installed.json")
+}
+
+pub fn read_installed() -> Option<Installed> {
+    serde_json::from_str(&std::fs::read_to_string(installed_path()).ok()?).ok()
+}
+
+/// Record this build as the installed one.
+pub fn record_installed(commit: Option<String>) -> Result<Installed> {
+    let installed = Installed { version: VERSION.to_string(), commit };
+    std::fs::create_dir_all(config_dir())?;
+    write_atomic(&installed_path(), serde_json::to_string_pretty(&installed)?.as_bytes())?;
+    Ok(installed)
+}
+
+/// The short commit of the checkout `repo`, when Git can tell.
+pub fn checkout_commit(repo: &Path) -> Option<String> {
+    let out = std::process::Command::new("git").arg("-C").arg(repo).args(["rev-parse", "--short", "HEAD"]).output().ok()?;
+    let commit = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    (out.status.success() && !commit.is_empty()).then_some(commit)
 }
 
 pub struct Loaded {

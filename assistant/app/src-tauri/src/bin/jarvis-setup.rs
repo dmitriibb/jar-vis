@@ -299,6 +299,20 @@ fn setup(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
         }
         Err(e) => report.action("agents and skills", format!("{e:#}")),
     }
+
+    println!("\n[version] The installed version, for UPDATING.md ({})", shown(&config::installed_path()));
+    let commit = config::detect_repo().and_then(|repo| config::checkout_commit(&repo));
+    match config::record_installed(commit) {
+        Ok(installed) => report.ok("version", describe_installed(&installed)),
+        Err(e) => report.action("version", format!("could not write {}: {e:#}", shown(&config::installed_path()))),
+    }
+}
+
+fn describe_installed(installed: &config::Installed) -> String {
+    match &installed.commit {
+        Some(commit) => format!("{} (commit {commit})", installed.version),
+        None => installed.version.clone(),
+    }
 }
 
 /// OpenCode caches agents, skills and MCP servers per folder. After a change,
@@ -312,8 +326,20 @@ async fn reload_projects(cfg: &Config, report: &mut Report) {
     let mut opencode = cfg.opencode.clone();
     opencode.autostart = false;
     let backend = OpenCodeBackend::new(opencode);
-    if backend.connect().await.is_err() {
-        return;
+    // Right after the installer replaced the app and stopped the work tools, the service can be slow to answer.
+    let mut connected = backend.connect().await;
+    for _ in 0..3 {
+        if connected.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        connected = backend.connect().await;
+    }
+    if let Err(e) = connected {
+        return report.info(
+            "OpenCode",
+            format!("could not reach it to reload {} ({e:#}); the smoke test reloads it when needed", shown(&dir)),
+        );
     }
     match backend.busy_dirs().await {
         Ok(busy) if busy.iter().any(|d| same_dir(d, &dir)) => {
@@ -399,6 +425,11 @@ fn memory_line(report: &mut Report, status: &Status) {
 
 fn check(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
     println!("\n[config] {}", shown(&config::config_path()));
+    match config::read_installed() {
+        Some(installed) if installed.version == config::VERSION => report.ok("version", describe_installed(&installed)),
+        Some(installed) => report.info("version", format!("{} installed, this jarvis-setup is {}", describe_installed(&installed), config::VERSION)),
+        None => report.info("version", format!("not recorded yet (0.1.0); this jarvis-setup is {}", config::VERSION)),
+    }
     if !config::config_path().is_file() {
         return report.action("config.toml", "missing; run: jarvis-setup setup");
     }
@@ -451,10 +482,10 @@ fn check(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
 
     println!("\n[opencode]");
     let target = opencode_config_dir();
-    if target.join("agents").join(format!("{}.md", cfg.persona.active)).is_file() {
-        report.ok("agent file", shown(&target.join("agents").join(format!("{}.md", cfg.persona.active))));
+    if target.join("agents").join(format!("{}.md", personas::AGENT)).is_file() {
+        report.ok("agent file", shown(&target.join("agents").join(format!("{}.md", personas::AGENT))));
     } else {
-        report.action("agent file", format!("{} is not in {}; run: jarvis-setup setup", cfg.persona.active, shown(&target.join("agents"))));
+        report.action("agent file", format!("{} is not in {}; run: jarvis-setup setup", personas::AGENT, shown(&target.join("agents"))));
     }
     runtime.block_on(check_opencode(&cfg, status.is_running(), report));
 
@@ -464,20 +495,49 @@ fn check(args: &Args, report: &mut Report, runtime: &tokio::runtime::Runtime) {
     }
 }
 
+/// Reload `dir` in OpenCode unless a session is busy there. True when it was reloaded.
+async fn reload_if_idle(backend: &OpenCodeBackend, dir: &Path) -> anyhow::Result<bool> {
+    if backend.busy_dirs().await?.iter().any(|d| same_dir(d, dir)) {
+        return Ok(false);
+    }
+    backend.reload(dir).await?;
+    Ok(true)
+}
+
 async fn check_opencode(cfg: &Config, memory_running: bool, report: &mut Report) {
     let backend = OpenCodeBackend::new(cfg.opencode.clone());
     match backend.connect().await {
         Ok(info) => {
             report.ok("OpenCode", format!("{} at {}", info.version, info.url));
             let dir = cfg.workspace_dir();
+            let listed = |agents: &[String]| agents.iter().any(|a| a == personas::AGENT);
             match backend.list_agents(&dir).await {
-                Ok(agents) if agents.contains(&cfg.persona.active) => {
-                    report.ok("agent", format!("{} is listed for {}", cfg.persona.active, shown(&dir)))
-                }
-                Ok(agents) => report.action(
-                    "agent",
-                    format!("{} is not listed (found: {}); restart OpenCode's service", cfg.persona.active, agents.join(", ")),
-                ),
+                Ok(agents) if listed(&agents) => report.ok("agent", format!("{} is listed for {}", personas::AGENT, shown(&dir))),
+                // OpenCode still has the folder as it was before setup changed the agent files: reload it, unless a
+                // session is working there.
+                Ok(agents) => match reload_if_idle(&backend, &dir).await {
+                    Ok(true) => match backend.list_agents(&dir).await {
+                        Ok(after) if listed(&after) => report.fixed(
+                            "agent",
+                            format!("reloaded {}; {} is listed now", shown(&dir), personas::AGENT),
+                        ),
+                        Ok(after) => report.action(
+                            "agent",
+                            format!("{} is not listed (found: {}); restart OpenCode's service", personas::AGENT, after.join(", ")),
+                        ),
+                        Err(e) => report.action("agent", format!("{e:#}")),
+                    },
+                    Ok(false) => report.action(
+                        "agent",
+                        format!(
+                            "{} is not listed (found: {}) and a session is busy in {}; re-run when it is done",
+                            personas::AGENT,
+                            agents.join(", "),
+                            shown(&dir)
+                        ),
+                    ),
+                    Err(e) => report.action("agent", format!("{} is not listed; could not reload: {e:#}", personas::AGENT)),
+                },
                 Err(e) => report.action("agent", format!("{e:#}")),
             }
             // The installer stops running work tools to replace their file; OpenCode then marks them failed.

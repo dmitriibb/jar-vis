@@ -17,7 +17,6 @@ use crate::config::{self, Config};
 use crate::launch::{self, OpenchamberTarget};
 use crate::models::ModelStatus;
 use crate::orchestrator::{Event, PetPttSource};
-use crate::personas::{self, Personality};
 use crate::windows;
 
 type Shared<'a> = State<'a, Arc<App>>;
@@ -155,28 +154,6 @@ pub async fn memory_update(app: Shared<'_>, key: String, text: String, tags: Vec
 pub async fn memory_forget(app: Shared<'_>, key: String) -> CmdResult<bool> {
     let cfg = app.config.read().clone();
     tokio::task::spawn_blocking(move || crate::memory::forget(&cfg, &key)).await.map_err(|e| err(e.into()))?.map_err(err)
-}
-
-pub fn apply_personality(app: &Arc<App>, name: &str) {
-    let mut cfg = app.config.read().clone();
-    if cfg.persona.active == name {
-        // A check item toggles itself off when clicked; put the menu back.
-        windows::rebuild_tray_menu(app);
-        return;
-    }
-    cfg.persona.active = name.to_string();
-    cfg.opencode.agent.clear();
-    if let Some(pet) = personas::find(&cfg, name).and_then(|p| p.pet) {
-        cfg.persona.pet = pet;
-    }
-    if let Err(e) = apply_config(app, cfg) {
-        app.toast(ToastLevel::Error, format!("Could not switch personality: {e:#}"));
-    }
-}
-
-#[tauri::command]
-pub fn set_personality(app: Shared, name: String) {
-    apply_personality(&app, &name);
 }
 
 /// The models opencode offers for the current session's directory.
@@ -501,12 +478,7 @@ pub fn list_input_devices() -> Vec<String> {
     capture::list_input_devices()
 }
 
-// ---- personalities and pets ---------------------------------------------------
-
-#[tauri::command]
-pub fn list_personalities(app: Shared) -> Vec<Personality> {
-    personas::list(&app.config.read())
-}
+// ---- agent and pets ----------------------------------------------------------
 
 #[tauri::command]
 pub fn list_pets(app: Shared) -> Vec<String> {
@@ -577,6 +549,12 @@ pub fn pet_menu(app: Shared) {
 #[tauri::command]
 pub fn open_settings(app: Shared, tab: Option<String>) {
     windows::open_settings(&app.handle, tab.as_deref().unwrap_or("general"));
+}
+
+/// The newest log entries, newest first: warnings and errors, or everything with `all`.
+#[tauri::command]
+pub async fn read_logs(all: bool) -> Vec<crate::logs::LogEntry> {
+    tauri::async_runtime::spawn_blocking(move || crate::logs::read(&config::log_dir(), all, 500)).await.unwrap_or_default()
 }
 
 /// `what` is `logs`, `config`, `data` or `memory` (the database folder).

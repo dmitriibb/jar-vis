@@ -64,6 +64,7 @@ export interface Snapshot {
   /** Notifications about managed work sessions, newest first. */
   notifications: WorkNotification[];
   unread: number;
+  /** The OpenCode agent Jar-vis talks to (`jarvis`). */
   personality: string;
   /** `provider/id` of the model the next turn runs on. */
   model: string | null;
@@ -121,6 +122,14 @@ export interface WorkFocus {
   scope: WorkScope;
   chat: string | null;
   session: string | null;
+}
+
+/** One line of Jar-vis's own log (Settings → Logs). */
+export interface LogEntry {
+  time: string;
+  level: "error" | "warn" | "info" | "debug" | "trace";
+  source: string;
+  text: string;
 }
 
 export interface WorkNotification {
@@ -188,7 +197,7 @@ export interface Config {
     model: string;
     variant: string;
   };
-  persona: { active: string; pet: string };
+  persona: { pet: string };
   attach: { override_agent: string };
   openchamber: { url: string; app_path: string };
   commands: {
@@ -256,14 +265,6 @@ export interface DownloadProgress {
   error: string | null;
 }
 
-export interface Personality {
-  name: string;
-  displayName: string;
-  description: string;
-  voice: string | null;
-  speed: number | null;
-  pet: string | null;
-}
 
 export interface PetAnimation {
   /** A data URL. */

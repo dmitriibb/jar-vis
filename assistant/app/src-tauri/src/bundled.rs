@@ -1,4 +1,4 @@
-//! The personalities, skills and pets that ship with Jar-vis.
+//! The Jarvis agent, skills and pets that ship with Jar-vis.
 //!
 //! Release builds use the copies embedded at compile time. Debug builds started from
 //! a checkout read `assistant/{agents,skills,pets}` from the repository instead, so
@@ -12,7 +12,6 @@ const EMBEDDED: &[(&str, &[u8])] = &[
     ("agents/_voice-rules.md", include_bytes!("../../../agents/_voice-rules.md")),
     ("agents/_schedule-rules.md", include_bytes!("../../../agents/_schedule-rules.md")),
     ("agents/jarvis.md", include_bytes!("../../../agents/jarvis.md")),
-    ("agents/pixel.md", include_bytes!("../../../agents/pixel.md")),
     ("skills/quick-note/SKILL.md", include_bytes!("../../../skills/quick-note/SKILL.md")),
     ("skills/jarvis-session/SKILL.md", include_bytes!("../../../skills/jarvis-session/SKILL.md")),
     ("pets/default/pet.json", include_bytes!("../../../pets/default/pet.json")),

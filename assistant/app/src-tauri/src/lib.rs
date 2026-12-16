@@ -11,6 +11,7 @@ pub mod datadir;
 pub mod hotkey;
 pub mod ipc;
 pub mod launch;
+pub mod logs;
 pub mod memory;
 pub mod models;
 pub mod notes_sync;
@@ -156,7 +157,6 @@ pub fn run() {
             ipc::memory_forget,
             ipc::memory_update,
             ipc::reset_config,
-            ipc::set_personality,
             ipc::set_muted,
             ipc::list_agent_models,
             ipc::list_session_agents,
@@ -193,7 +193,6 @@ pub fn run() {
             ipc::start_hotkey_capture,
             ipc::cancel_hotkey_capture,
             ipc::list_input_devices,
-            ipc::list_personalities,
             ipc::list_pets,
             ipc::get_pet,
             ipc::resync_personas,
@@ -204,6 +203,7 @@ pub fn run() {
             ipc::pet_menu,
             ipc::open_settings,
             ipc::open_path,
+            ipc::read_logs,
             ipc::connection_test,
             ipc::wizard_info,
             ipc::open_accessibility_settings,

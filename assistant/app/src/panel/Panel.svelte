@@ -3,6 +3,7 @@
   import DOMPurify from "dompurify";
   import { marked } from "marked";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { open } from "@tauri-apps/plugin-dialog";
   import { api, on } from "../lib/ipc";
   import type { AgentModel, Exchange, OpenTarget, ScheduledTask, SessionSummary, Snapshot } from "../lib/types";
 
@@ -73,7 +74,7 @@
     }
     return [...groups.entries()];
   });
-  // The Jar-vis personality first, marked as the default; the rest as opencode lists them.
+  // The Jarvis agent first, marked as the default; the rest as opencode lists them.
   const agentList = $derived([...agents].sort((a, b) => Number(b === snap?.personality) - Number(a === snap?.personality)));
   const brainSummary = $derived(
     [snap?.session?.agent ?? snap?.personality, modelName, snap?.variant ? snap.variant + " thinking" : null].filter(Boolean).join(" · "),
@@ -275,6 +276,13 @@
       api.panelFocus(true);
     }
   }
+  /** A new Jarvis chat that works in a folder the user picks, instead of the projects folder. */
+  async function newChatInFolder() {
+    closeMenus();
+    const dir = await open({ directory: true, multiple: false, title: "Choose the folder for the new chat" });
+    if (typeof dir === "string") api.newSession(dir);
+  }
+
   function onWindowBlur() {
     if (selecting) {
       selecting = false;
@@ -328,6 +336,7 @@
         <div class="dropdown sessions">
           <p class="label">Jarvis chats</p>
           <button onclick={() => (closeMenus(), api.newSession())}>＋ New chat</button>
+          <button onclick={newChatInFolder}>📁 New chat in folder…</button>
           {#if sessionsError}<p class="error">{sessionsError}</p>{/if}
           {#if !sessions.length && !sessionsError}<p class="hint">No Jarvis chats yet.</p>{/if}
           {#each sessions as s (s.id)}
@@ -425,6 +434,7 @@
       {#if menuOpen}
         <div class="dropdown">
           <button onclick={() => (closeMenus(), api.newSession())}>＋ New chat</button>
+          <button onclick={newChatInFolder}>📁 New chat in folder…</button>
           <button onclick={() => (closeMenus(), api.openWork("managed"))}>▦ All work</button>
           <p class="label">Open this session in</p>
           <button disabled={!snap?.session} onclick={() => openIn("web")}>opencode web</button>

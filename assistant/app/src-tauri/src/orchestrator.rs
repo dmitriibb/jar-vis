@@ -349,7 +349,7 @@ impl Orchestrator {
             tasks: self.schedule.tasks(),
             notifications: self.notes.items(),
             unread: self.notes.unread(),
-            personality: cfg.persona.active.clone(),
+            personality: personas::AGENT.to_string(),
             model,
             variant,
             pet: cfg.persona.pet.clone(),
@@ -767,16 +767,15 @@ impl Orchestrator {
 
     fn voice_prompt(&self, session: &SessionRef, body: &str) -> String {
         let cfg = self.cfg();
-        // A Jar-vis personality carries the voice and scheduling rules in its own
+        // The Jarvis agent carries the voice and scheduling rules in its own
         // prompt. Asking it to load a skill as well made it skip the real work
-        // (a "note that…" got a "Noted" with no note written).
-        let own_agent = !self.app.state.lock().attached
-            && self
-                .session
-                .as_ref()
-                .filter(|s| s.id == session.id)
-                .and_then(|s| s.agent.clone())
-                .is_some_and(|agent| personas::list(&cfg).iter().any(|p| p.name == agent));
+        // (a "note that…" got a "Noted" with no note written). This holds in any folder.
+        let own_agent = self
+            .session
+            .as_ref()
+            .filter(|s| s.id == session.id)
+            .and_then(|s| s.agent.clone())
+            .is_some_and(|agent| agent == personas::AGENT);
         if own_agent {
             return format!("{}{body}", personas::own_agent_prefix());
         }
@@ -920,20 +919,25 @@ impl Orchestrator {
         false
     }
 
-    async fn create_workspace_session(&mut self) -> Result<SessionRef> {
-        let cfg = self.cfg();
-        let dir = cfg.workspace_dir();
-        let agents = self.backend().list_agents(&dir).await.unwrap_or_default();
-        let preferred = if cfg.opencode.agent.is_empty() { &cfg.persona.active } else { &cfg.opencode.agent };
-        let agent = Some(preferred.clone()).filter(|a| agents.contains(a));
+    /// Options for a new Jarvis chat in `dir`: the `preferred` agent when OpenCode knows it there, the chosen
+    /// model, and the chat mark.
+    async fn chat_opts(&mut self, dir: &Path, preferred: &str) -> SessionOpts {
+        let agents = self.backend().list_agents(dir).await.unwrap_or_default();
+        let agent = Some(preferred.to_string()).filter(|a| agents.contains(a));
         if agent.is_none() {
             self.app.toast(
                 ToastLevel::Warn,
-                format!("opencode does not know the \"{}\" personality yet, using its default agent", preferred),
+                format!("opencode does not know the \"{}\" agent yet, using its default agent", preferred),
             );
         }
-        let model = self.configured_model();
-        let opts = SessionOpts { agent, model, metadata: Some(crate::backend::chat_metadata()) };
+        SessionOpts { agent, model: self.configured_model(), metadata: Some(crate::backend::chat_metadata()) }
+    }
+
+    async fn create_workspace_session(&mut self) -> Result<SessionRef> {
+        let cfg = self.cfg();
+        let dir = cfg.workspace_dir();
+        let preferred = if cfg.opencode.agent.is_empty() { personas::AGENT } else { cfg.opencode.agent.as_str() };
+        let opts = self.chat_opts(&dir, preferred).await;
         let info = self.backend().create_session(&dir, &opts).await?;
         let session = info.as_ref();
         tracing::info!("created session {} in {}", session.id, session.directory.display());
@@ -966,14 +970,21 @@ impl Orchestrator {
         self.create_workspace_session().await.map(|_| ())
     }
 
-    /// Like attaching: the folder's project keeps opencode's default agent.
+    /// A new Jarvis chat working in `dir` instead of the projects folder. It is listed with the other chats and
+    /// is attached to like any session outside the projects folder.
     async fn new_session_in(&mut self, dir: &Path) -> Result<()> {
         if !self.connected {
             return Err(anyhow!("opencode is not running"));
         }
-        let model = self.configured_model();
-        let opts = SessionOpts { agent: None, model, metadata: Some(crate::backend::chat_metadata()) };
+        if same_dir(dir, &self.cfg().workspace_dir()) {
+            return self.new_session().await;
+        }
+        if !dir.is_dir() {
+            return Err(anyhow!("{} is not a folder", dir.display()));
+        }
+        let opts = self.chat_opts(dir, personas::AGENT).await;
         let info = self.backend().create_session(dir, &opts).await?;
+        tracing::info!("created session {} in {}", info.id, dir.display());
         self.attach(info.as_ref()).await;
         Ok(())
     }
@@ -996,7 +1007,9 @@ impl Orchestrator {
         self.background.remove(&session.id);
         self.resync().await;
         self.reload_history().await;
-        if attached {
+        // A Jarvis chat keeps its agent in any folder.
+        let jarvis_chat = self.session.as_ref().and_then(|s| s.agent.as_deref()) == Some(personas::AGENT);
+        if attached && !jarvis_chat {
             let override_agent = self.cfg().attach.override_agent;
             if !override_agent.trim().is_empty() {
                 if let Err(e) = self.backend().set_agent(&session, override_agent.trim()).await {
@@ -1257,7 +1270,7 @@ impl Orchestrator {
             return;
         };
         let cfg = self.cfg();
-        let own_agent = info.agent.as_ref().is_some_and(|a| personas::list(&cfg).iter().any(|p| &p.name == a));
+        let own_agent = info.agent.as_deref() == Some(personas::AGENT);
         let wire = if own_agent {
             format!("{}{text}", personas::own_agent_prefix())
         } else {
@@ -1541,23 +1554,17 @@ impl Orchestrator {
         }
     }
 
-    /// The active personality's voice when installed, else the configured one, and the speed.
+    /// The voice and speed chosen in Settings → Voice output.
     fn voice(&self) -> Option<(crate::tts::VoiceSpec, f32)> {
         let cfg = self.cfg();
-        let personality = personas::find(&cfg, &cfg.persona.active);
-        let preferred = personality.as_ref().and_then(|p| p.voice.clone());
-        let voice = preferred
-            .and_then(|id| self.app.models.voice(&id).ok())
-            .map(Ok)
-            .unwrap_or_else(|| self.app.models.voice(&cfg.tts.voice));
-        let voice = match voice {
+        let voice = match self.app.models.voice(&cfg.tts.voice) {
             Ok(voice) => voice,
             Err(e) => {
                 tracing::warn!("not speaking: {e:#}");
                 return None;
             }
         };
-        let speed = cfg.tts.speed * personality.and_then(|p| p.speed).unwrap_or(1.0);
+        let speed = cfg.tts.speed;
         Some((voice, speed.clamp(0.5, 2.0)))
     }
 
@@ -1654,18 +1661,19 @@ impl Orchestrator {
         .await
         {
             Ok(Ok(report)) => report,
-            Ok(Err(e)) => return self.app.toast(ToastLevel::Warn, format!("Could not sync personalities: {e:#}")),
+            Ok(Err(e)) => return tracing::warn!("could not sync the agent and skills: {e:#}"),
             Err(e) => return tracing::error!("persona sync task failed: {e}"),
         };
+        // Background housekeeping: warnings go to the log (Settings → Logs), not the pet.
         for warning in &report.warnings {
-            self.app.toast(ToastLevel::Warn, warning.clone());
+            tracing::warn!("{warning}");
         }
         if !self.connected {
             return;
         }
         // opencode caches agents and skills per directory. Reload the projects folder
         // and the current session's folder when files changed, or when the active
-        // personality is not registered there yet. Other folders pick the change up
+        // agent is not registered there yet. Other folders pick the change up
         // when opencode next loads them.
         let mut dirs = vec![cfg.workspace_dir()];
         if let Some(current) = self.current() {
@@ -1716,19 +1724,6 @@ impl Orchestrator {
         }
         if cfg.memory.enabled != old.memory.enabled {
             self.app.memory_wake.notify_one();
-        }
-        if cfg.persona.active != old.persona.active {
-            // The running session switches agent too, unless it belongs to another project.
-            let attached = self.app.state.lock().attached;
-            if let (Some(session), false, true) = (self.current(), attached, self.connected) {
-                match self.backend().set_agent(&session, &cfg.persona.active).await {
-                    Err(e) => self.app.toast(ToastLevel::Warn, format!("Could not switch personality: {e:#}")),
-                    Ok(()) => {
-                        if let Some(info) = &mut self.session { info.agent = Some(cfg.persona.active.clone()); }
-                        self.voice_sessions.remove(&session.id);
-                    }
-                }
-            }
         }
         windows::rebuild_tray_menu(&self.app);
     }

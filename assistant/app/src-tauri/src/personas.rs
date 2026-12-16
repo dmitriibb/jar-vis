@@ -1,4 +1,4 @@
-//! Personalities and skills.
+//! The Jarvis agent and its skills.
 //!
 //! Sources are the bundled `assistant/{agents,skills}` (see [`crate::bundled`]),
 //! overridden file by file by `<data>/agents` and `<data>/skills`. `sync` installs
@@ -29,25 +29,15 @@ const DATA_README: &str = "# Jar-vis data folder\n\n\
 Jar-vis keeps its own files here. Move this folder with Settings → General → Move…, so the app follows it.\n\n\
 - `notes/`: notes Jar-vis writes for you.\n\
 - `models/`: downloaded speech models.\n\
-- `agents/`: put `<name>.md` here to override a bundled personality, or to add one. `_voice-rules.md` and \
-`_schedule-rules.md` override the rules appended to every personality.\n\
+- `agents/`: put `jarvis.md` here to override the Jarvis agent. `_voice-rules.md` and `_schedule-rules.md` \
+override the rules appended to it.\n\
 - `skills/`: put `<skill>/SKILL.md` here to override a bundled skill, or to add one.\n\
 - `pets/`: pet skins.\n\n\
-In personality and skill files, `{{data_dir}}`, `{{notes_dir}}` and `{{projects_dir}}` are replaced with this \
+In agent and skill files, `{{data_dir}}`, `{{notes_dir}}` and `{{projects_dir}}` are replaced with this \
 machine's folders. Press Re-sync in Settings after editing.\n";
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Personality {
-    /// File stem, also the opencode agent name.
-    pub name: String,
-    pub display_name: String,
-    pub description: String,
-    /// TTS voice id from the model catalog, if the personality sets one.
-    pub voice: Option<String>,
-    pub speed: Option<f32>,
-    pub pet: Option<String>,
-}
+/// The OpenCode agent Jar-vis talks to: `agents/jarvis.md`.
+pub const AGENT: &str = "jarvis";
 
 /// Create the data folder layout, a README, and the bundled pets that are missing.
 pub fn ensure_data_dir(data: &Path) -> Result<()> {
@@ -112,7 +102,7 @@ pub fn schedule_rules(config: &Config) -> String {
     source_text(config, SCHEDULE_RULES).unwrap_or_default()
 }
 
-/// Everything appended to a personality's prompt.
+/// Everything appended to the agent's prompt.
 pub fn agent_rules(config: &Config) -> String {
     format!("{}\n\n{}", voice_rules(config).trim(), schedule_rules(config).trim())
 }
@@ -131,7 +121,7 @@ pub fn attach_prefix(config: &Config) -> String {
 }
 
 /// The note in front of each message to a session running a Jar-vis
-/// personality, which has the rules already: only the time.
+/// agent, which has the rules already: only the time.
 pub fn own_agent_prefix() -> String {
     format!("[voice mode: {}]\n\n", local_time())
 }
@@ -178,27 +168,11 @@ fn parse_frontmatter(front: Option<&str>) -> Result<Mapping> {
     }
 }
 
-fn personality_from(name: &str, front: &Mapping) -> Personality {
-    let meta = front.get("jarvis").and_then(Value::as_mapping);
-    let text = |m: Option<&Mapping>, key: &str| {
-        m.and_then(|m| m.get(key)).and_then(Value::as_str).map(str::to_string).filter(|s| !s.trim().is_empty())
-    };
-    Personality {
-        name: name.to_string(),
-        display_name: text(meta, "display_name").unwrap_or_else(|| name.to_string()),
-        description: text(Some(front), "description").unwrap_or_default(),
-        voice: text(meta, "voice"),
-        speed: meta.and_then(|m| m.get("speed")).and_then(Value::as_f64).map(|s| s as f32),
-        pet: text(meta, "pet"),
-    }
-}
-
-/// The agent file opencode reads: frontmatter without the `jarvis:` block, a
+/// The agent file opencode reads: frontmatter without the `jarvis:` block older overrides may still have, a
 /// generated-file marker after the frontmatter, the body, then the voice rules.
-pub fn render_agent(name: &str, source: &str, voice_rules: &str, projects: Option<&str>) -> Result<(Personality, String)> {
+pub fn render_agent(name: &str, source: &str, voice_rules: &str, projects: Option<&str>) -> Result<String> {
     let (front, body) = split_frontmatter(source);
     let mut front = parse_frontmatter(front)?;
-    let personality = personality_from(name, &front);
     front.remove("jarvis");
     if let Some(projects) = projects {
         add_relative_patterns(&mut front, projects);
@@ -209,7 +183,7 @@ pub fn render_agent(name: &str, source: &str, voice_rules: &str, projects: Optio
         body.trim(),
         voice_rules.trim()
     );
-    Ok((personality, out))
+    Ok(out)
 }
 
 /// opencode matches a path inside the session's folder in its relative form
@@ -241,7 +215,7 @@ fn add_relative_patterns(front: &mut Mapping, projects: &str) {
     }
 }
 
-/// Personality sources: `(name, text)` for `agents/<name>.md` not starting with `_`.
+/// Agent sources: `(name, text)` for `agents/<name>.md` not starting with `_`.
 fn agent_sources(config: &Config) -> Vec<(String, String)> {
     sources(config)
         .into_iter()
@@ -253,20 +227,6 @@ fn agent_sources(config: &Config) -> Vec<(String, String)> {
             Some((name.to_string(), String::from_utf8(bytes).ok()?))
         })
         .collect()
-}
-
-pub fn list(config: &Config) -> Vec<Personality> {
-    agent_sources(config)
-        .into_iter()
-        .filter_map(|(name, text)| {
-            let front = parse_frontmatter(split_frontmatter(&text).0).ok()?;
-            Some(personality_from(&name, &front))
-        })
-        .collect()
-}
-
-pub fn find(config: &Config, name: &str) -> Option<Personality> {
-    list(config).into_iter().find(|p| p.name == name)
 }
 
 #[derive(Debug, Default)]
@@ -295,11 +255,11 @@ fn rendered(config: &Config, report: &mut SyncReport) -> BTreeMap<String, Vec<u8
     for (name, text) in agent_sources(config) {
         let projects = slash(&config.workspace_dir());
         match render_agent(&name, &fill_placeholders(&text, config), &rules, Some(&projects)) {
-            Ok((_, content)) => {
+            Ok(content) => {
                 out.insert(format!("agents/{name}.md"), content.into_bytes());
                 report.agents.push(name);
             }
-            Err(e) => report.warnings.push(format!("personality {name}: {e:#}")),
+            Err(e) => report.warnings.push(format!("agent {name}: {e:#}")),
         }
     }
     for (rel, bytes) in sources(config) {
@@ -315,11 +275,99 @@ fn rendered(config: &Config, report: &mut SyncReport) -> BTreeMap<String, Vec<u8
         }
         out.insert(rel, bytes);
     }
-    // Jarvis's MCP servers, merged by opencode with the user's own opencode.jsonc.
-    if let Some(json) = opencode_json(config) {
-        out.insert("opencode.json".into(), json);
-    }
     out
+}
+
+/// OpenCode's global config file. Jar-vis shares it: it keeps its own keys there (see `merge_opencode_json`)
+/// and leaves everything else alone, so it is not one of the files `sync` owns.
+pub const OPENCODE_JSON: &str = "opencode.json";
+
+/// `current` (the file's bytes, if any) with Jar-vis's keys taken from `wanted` (an `opencode_json` document; None
+/// removes them). Jar-vis's keys are `mcp.servers.jarvis_*` and `permission.jarvis_*`. None when nothing is left
+/// but `$schema`. An error when `current` is not JSON: the file is then left alone.
+pub fn merge_opencode_json(current: Option<&[u8]>, wanted: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
+    use serde_json::{Map, Value};
+    let ours = |k: &String| k.starts_with("jarvis_");
+    let mut doc: Value = match current {
+        Some(bytes) if !bytes.iter().all(u8::is_ascii_whitespace) => {
+            serde_json::from_slice(bytes).context("opencode.json is not valid JSON")?
+        }
+        _ => Value::Object(Map::new()),
+    };
+    let Some(root) = doc.as_object_mut() else { anyhow::bail!("opencode.json is not a JSON object") };
+    if let Some(servers) = root.get_mut("mcp").and_then(|m| m.get_mut("servers")).and_then(Value::as_object_mut) {
+        servers.retain(|k, _| !ours(k));
+    }
+    if let Some(perms) = root.get_mut("permission").and_then(Value::as_object_mut) {
+        perms.retain(|k, _| !ours(k));
+    }
+    if let Some(wanted) = wanted {
+        let wanted: Value = serde_json::from_slice(wanted)?;
+        root.entry("$schema").or_insert_with(|| wanted["$schema"].clone());
+        if let Some(add) = wanted["mcp"]["servers"].as_object() {
+            let mcp = root.entry("mcp").or_insert_with(|| Value::Object(Map::new()));
+            if let Some(mcp) = mcp.as_object_mut() {
+                let servers = mcp.entry("servers").or_insert_with(|| Value::Object(Map::new()));
+                if let Some(servers) = servers.as_object_mut() {
+                    servers.extend(add.iter().filter(|(k, _)| ours(k)).map(|(k, v)| (k.clone(), v.clone())));
+                }
+            }
+        }
+        if let Some(add) = wanted["permission"].as_object() {
+            let perms = root.entry("permission").or_insert_with(|| Value::Object(Map::new()));
+            if let Some(perms) = perms.as_object_mut() {
+                perms.extend(add.iter().filter(|(k, _)| ours(k)).map(|(k, v)| (k.clone(), v.clone())));
+            }
+        }
+    }
+    // Drop what removing Jar-vis's keys left empty.
+    let empty = |v: &Value| v.as_object().is_some_and(Map::is_empty);
+    if let Some(mcp) = root.get_mut("mcp").and_then(Value::as_object_mut) {
+        if mcp.get("servers").is_some_and(empty) {
+            mcp.remove("servers");
+        }
+    }
+    for key in ["mcp", "permission"] {
+        if root.get(key).is_some_and(empty) {
+            root.remove(key);
+        }
+    }
+    if root.keys().all(|k| k == "$schema") {
+        return Ok(None);
+    }
+    let mut text = serde_json::to_string_pretty(&doc)?;
+    text.push('\n');
+    Ok(Some(text.into_bytes()))
+}
+
+/// Bring Jar-vis's keys in `target/opencode.json` up to date. True when the file changed.
+pub fn update_opencode_json(config: &Config, target: &Path) -> Result<bool> {
+    let path = target.join(OPENCODE_JSON);
+    let current = std::fs::read(&path).ok();
+    let next = merge_opencode_json(current.as_deref(), opencode_json(config).as_deref())?;
+    write_if_changed(&path, current, next)
+}
+
+/// True when `target/opencode.json` lacks Jar-vis's current keys.
+pub fn opencode_json_outdated(config: &Config, target: &Path) -> bool {
+    let current = std::fs::read(target.join(OPENCODE_JSON)).ok();
+    merge_opencode_json(current.as_deref(), opencode_json(config).as_deref()).is_ok_and(|next| next != current)
+}
+
+fn write_if_changed(path: &Path, current: Option<Vec<u8>>, next: Option<Vec<u8>>) -> Result<bool> {
+    if next == current {
+        return Ok(false);
+    }
+    match next {
+        Some(bytes) => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            crate::config::write_atomic(path, &bytes)?;
+        }
+        None => std::fs::remove_file(path).with_context(|| format!("remove {}", path.display()))?,
+    }
+    Ok(true)
 }
 
 /// `opencode.json` for OpenCode's global config folder: the memory and work MCP servers. The work tools are denied
@@ -351,7 +399,7 @@ pub fn opencode_json_with(config: &Config, work_binary: Option<&Path>) -> Option
     Some(text.into_bytes())
 }
 
-/// Install the personalities and skills into `target` (opencode's global config folder).
+/// Install the agent and skills into `target` (opencode's global config folder).
 pub fn sync(config: &Config, target: &Path) -> Result<SyncReport> {
     let mut report = SyncReport::default();
     let wanted = rendered(config, &mut report);
@@ -393,9 +441,10 @@ pub fn sync(config: &Config, target: &Path) -> Result<SyncReport> {
         }
     }
 
-    // Remove what Jar-vis installed earlier and no longer wants, if it is unchanged.
+    // Remove what Jar-vis installed earlier and no longer wants, if it is unchanged. Older versions owned
+    // opencode.json; it is shared now and kept.
     for (rel, written) in &old.files {
-        if wanted.contains_key(rel) {
+        if wanted.contains_key(rel) || rel == OPENCODE_JSON {
             continue;
         }
         match remove_owned(target, rel, written)? {
@@ -411,6 +460,11 @@ pub fn sync(config: &Config, target: &Path) -> Result<SyncReport> {
     if new.files != old.files || !manifest_path.exists() {
         std::fs::create_dir_all(target)?;
         crate::config::write_atomic(&manifest_path, serde_json::to_string_pretty(&new)?.as_bytes())?;
+    }
+    // The MCP servers, merged by OpenCode with the user's own opencode.jsonc.
+    match update_opencode_json(config, target) {
+        Ok(changed) => report.changed |= changed,
+        Err(e) => report.warnings.push(format!("could not register the MCP servers in {OPENCODE_JSON}: {e:#}")),
     }
     Ok(report)
 }
@@ -455,7 +509,23 @@ pub fn unsync(target: &Path) -> Result<UnsyncReport> {
     let manifest: Manifest =
         serde_json::from_str(&text).with_context(|| format!("read {}", manifest_path.display()))?;
     let mut report = UnsyncReport::default();
+    // Only Jar-vis's own keys leave opencode.json; the file goes when nothing else is in it.
+    let path = target.join(OPENCODE_JSON);
+    let current = std::fs::read(&path).ok();
+    if current.is_some() {
+        match merge_opencode_json(current.as_deref(), None) {
+            Ok(next) => {
+                if write_if_changed(&path, current, next)? {
+                    report.removed += 1;
+                }
+            }
+            Err(_) => report.kept.push(path),
+        }
+    }
     for (rel, written) in &manifest.files {
+        if rel == OPENCODE_JSON {
+            continue;
+        }
         match remove_owned(target, rel, written)? {
             Removal::Removed => report.removed += 1,
             Removal::Edited(path) => report.kept.push(path),
@@ -530,11 +600,7 @@ mod tests {
 
     #[test]
     fn render_strips_jarvis_block_and_appends_rules() {
-        let (p, out) = render_agent("testy", SOURCE, "## Voice rules\nBe brief.", None).unwrap();
-        assert_eq!(p.display_name, "Testy");
-        assert_eq!(p.voice.as_deref(), Some("piper-en_GB-alan-medium"));
-        assert_eq!(p.speed, Some(1.1));
-        assert_eq!(p.description, "Test persona");
+        let out = render_agent("testy", SOURCE, "## Voice rules\nBe brief.", None).unwrap();
 
         let (front, body) = split_frontmatter(&out);
         let front: Mapping = serde_yaml::from_str(front.unwrap()).unwrap();
@@ -551,7 +617,7 @@ mod tests {
     #[test]
     fn paths_inside_the_projects_folder_get_a_relative_rule() {
         let source = "---\npermission:\n  edit:\n    \"*\": ask\n    \"C:/projects/jar-vis-data/notes/**\": allow\n  external_directory:\n    \"D:/elsewhere/**\": allow\n---\nHi.";
-        let (_, out) = render_agent("j", source, "", Some("C:/projects")).unwrap();
+        let out = render_agent("j", source, "", Some("C:/projects")).unwrap();
         let (front, _) = split_frontmatter(&out);
         let front = parse_frontmatter(front).unwrap();
         let edit = front["permission"]["edit"].as_mapping().unwrap();
@@ -563,8 +629,7 @@ mod tests {
 
     #[test]
     fn render_without_frontmatter() {
-        let (p, out) = render_agent("plain", "Just a prompt.", "Rules.", None).unwrap();
-        assert_eq!(p.display_name, "plain");
+        let out = render_agent("plain", "Just a prompt.", "Rules.", None).unwrap();
         assert!(out.starts_with("---\n---\n"));
         assert!(out.contains("Just a prompt."));
     }
@@ -587,7 +652,7 @@ mod tests {
         }
         assert!(data.join("README.md").is_file());
         assert!(data.join("pets/default/pet.json").is_file());
-        // Bundled personalities are not copied, so updates to them reach existing installs.
+        // Bundled agents are not copied, so updates to them reach existing installs.
         assert!(!data.join("agents/jarvis.md").exists());
         let _ = std::fs::remove_dir_all(&data);
     }
@@ -625,13 +690,13 @@ mod tests {
 
         // The user's own files are never overwritten or removed.
         std::fs::write(target.join("agents/theirs.md"), "their agent").unwrap();
-        std::fs::remove_file(target.join("agents/pixel.md")).unwrap();
-        std::fs::write(target.join("agents/pixel.md"), "their pixel").unwrap();
+        let quick = "skills/quick-note/SKILL.md";
+        std::fs::write(target.join(quick), "their skill").unwrap();
         let mut manifest: Manifest = serde_json::from_str(&std::fs::read_to_string(target.join(MANIFEST)).unwrap()).unwrap();
-        manifest.files.remove("agents/pixel.md");
+        manifest.files.remove(quick);
         std::fs::write(target.join(MANIFEST), serde_json::to_string(&manifest).unwrap()).unwrap();
         let report = sync(&config, &target).unwrap();
-        assert_eq!(std::fs::read_to_string(target.join("agents/pixel.md")).unwrap(), "their pixel");
+        assert_eq!(std::fs::read_to_string(target.join(quick)).unwrap(), "their skill");
         assert!(report.warnings.iter().any(|w| w.contains("was not written by Jar-vis")));
 
         // A managed file the user edited is not updated.
@@ -672,6 +737,44 @@ mod tests {
         assert_eq!(unsync(&target).unwrap().removed, 0);
 
         let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn opencode_json_keeps_the_users_keys() {
+        let wanted = opencode_json_with(&Config::default(), Some(Path::new("/opt/jar-vis/jarvis-work"))).unwrap();
+        // A new file holds just Jar-vis's keys, exactly as rendered.
+        assert_eq!(merge_opencode_json(None, Some(&wanted)).unwrap().unwrap(), wanted);
+        assert_eq!(merge_opencode_json(Some(&wanted), Some(&wanted)).unwrap().unwrap(), wanted, "nothing to change");
+
+        // OpenCode or the user added their own settings, and an old Jar-vis server is still listed.
+        let theirs = br#"{"model":"a/b","mcp":{"servers":{"mine":{"type":"local"},"jarvis_old":{}}},"permission":{"bash":"ask","jarvis_old_*":"deny"}}"#;
+        let merged: serde_json::Value = serde_json::from_slice(&merge_opencode_json(Some(theirs), Some(&wanted)).unwrap().unwrap()).unwrap();
+        assert_eq!(merged["model"], "a/b");
+        assert_eq!(merged["mcp"]["servers"]["mine"]["type"], "local");
+        assert!(merged["mcp"]["servers"].get("jarvis_old").is_none());
+        assert_eq!(merged["mcp"]["servers"][crate::work::MCP_NAME]["codemode"], false);
+        assert_eq!(merged["permission"]["bash"], "ask");
+        assert_eq!(merged["permission"]["jarvis_work_*"], "deny");
+        assert!(merged["permission"].get("jarvis_old_*").is_none());
+
+        // Removing Jar-vis leaves the user's settings; a file of only Jar-vis's keys goes.
+        let back = serde_json::to_vec(&merged).unwrap();
+        let removed: serde_json::Value = serde_json::from_slice(&merge_opencode_json(Some(&back), None).unwrap().unwrap()).unwrap();
+        assert_eq!(removed["mcp"]["servers"].as_object().unwrap().len(), 1);
+        assert_eq!(removed["permission"].as_object().unwrap().len(), 1);
+        assert!(merge_opencode_json(Some(&wanted), None).unwrap().is_none());
+        assert!(merge_opencode_json(Some(b"{ not json"), Some(&wanted)).is_err(), "a broken file is left alone");
+
+        // sync and unsync use it.
+        let target = temp("opencode-json");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join(OPENCODE_JSON), theirs).unwrap();
+        std::fs::write(target.join(MANIFEST), r#"{"files":{"opencode.json":"0"}}"#).unwrap();
+        let report = unsync(&target).unwrap();
+        assert!(report.kept.is_empty());
+        let left: serde_json::Value = serde_json::from_slice(&std::fs::read(target.join(OPENCODE_JSON)).unwrap()).unwrap();
+        assert_eq!(left["model"], "a/b");
         let _ = std::fs::remove_dir_all(&target);
     }
 

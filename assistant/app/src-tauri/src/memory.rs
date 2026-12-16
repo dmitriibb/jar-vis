@@ -700,9 +700,9 @@ pub async fn supervise(app: std::sync::Arc<crate::app::App>) {
         app.set_memory(status.clone());
 
         if status.is_running() {
-            // Register (or update) the MCP server when the file on disk differs.
-            let target = crate::backend::opencode::server::opencode_config_dir().join("opencode.json");
-            if crate::personas::opencode_json(&cfg).is_some_and(|want| std::fs::read(&target).ok() != Some(want)) {
+            // Register (or update) the MCP servers when opencode.json lacks them.
+            let target = crate::backend::opencode::server::opencode_config_dir();
+            if crate::personas::opencode_json_outdated(&cfg, &target) {
                 app.send(crate::orchestrator::Event::ResyncPersonas);
             }
             // Keep the notes folder searchable through search_memory.

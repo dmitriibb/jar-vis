@@ -106,6 +106,7 @@ pub struct Snapshot {
     /// Notifications about managed work sessions, newest first.
     pub notifications: Vec<crate::notify::Notification>,
     pub unread: usize,
+    /// The OpenCode agent Jar-vis talks to.
     pub personality: String,
     /// The model the next turn runs on, as `provider/id`, when known.
     pub model: Option<String>,

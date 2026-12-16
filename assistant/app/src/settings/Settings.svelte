@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { getVersion } from "@tauri-apps/api/app";
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, keyLabel, on } from "../lib/ipc";
-  import type { Config, ConnectionInfo, MemoryStatus, Personality, Snapshot, Toast } from "../lib/types";
+  import type { Config, ConnectionInfo, MemoryStatus, Snapshot, Toast } from "../lib/types";
   import KeyRecorder from "./KeyRecorder.svelte";
   import ModelList from "./ModelList.svelte";
+  import Logs from "./Logs.svelte";
   import Memory from "./Memory.svelte";
   import Wizard from "./Wizard.svelte";
 
@@ -13,9 +15,10 @@
     ["input", "Voice input"],
     ["output", "Voice output"],
     ["opencode", "OpenCode"],
-    ["persona", "Personality & pet"],
+    ["pet", "Pet"],
     ["memory", "Memory"],
     ["work", "Work"],
+    ["logs", "Logs"],
     ["advanced", "Advanced"],
   ] as const;
 
@@ -23,12 +26,12 @@
   let config = $state<Config | null>(null);
   let snap = $state<Snapshot | null>(null);
   let devices = $state<string[]>([]);
-  let personalities = $state<Personality[]>([]);
   let pets = $state<string[]>([]);
   let connection = $state<ConnectionInfo | null>(null);
   let testing = $state(false);
   let toasts = $state<Toast[]>([]);
   let status = $state("");
+  let version = $state("");
   // JSON of the config as last saved, to tell edits from echoes.
   let saved = "";
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -46,7 +49,7 @@
         toasts = [...toasts.slice(-2), t];
         setTimeout(() => (toasts = toasts.filter((x) => x !== t)), 6000);
       }),
-      // Mute, personality and the like can change from the tray while this is open.
+      // Mute and the like can change from the tray while this is open.
       on.configChanged((c) => {
         if (JSON.stringify(c) !== JSON.stringify(config)) {
           saved = JSON.stringify(c);
@@ -62,14 +65,11 @@
     });
     api.getSnapshot().then((s) => (snap = s));
     api.listInputDevices().then((d) => (devices = d));
-    refreshPersonas();
+    api.listPets().then((p) => (pets = p));
+    getVersion().then((v) => (version = v), () => {});
     return () => unlisten.forEach((u) => u.then((f) => f()));
   });
 
-  function refreshPersonas() {
-    api.listPersonalities().then((p) => (personalities = p));
-    api.listPets().then((p) => (pets = p));
-  }
 
   // Every edit is saved and applied after a short pause; there is no Save button.
   $effect(() => {
@@ -171,7 +171,7 @@
             <button disabled={movingData || !config.data_dir} onclick={() => browse((p) => changeDataDir(p, "move"))}>Move to…</button>
           </div>
           <small>
-            Notes, speech models, personality overrides and pets. <em>Move to…</em> copies everything into an empty
+            Notes, speech models, agent overrides and pets. <em>Move to…</em> copies everything into an empty
             folder, checks the copy and switches to it; the old folder stays until you delete it. <em>Switch to…</em>
             uses another folder as it is, for example one you moved yourself.
           </small>
@@ -291,7 +291,7 @@
         </label>
         <p class="muted">When this is off the voice model is not loaded at all.</p>
         <h3>Voice</h3>
-        <p class="muted">A personality can name its own voice; that one is used when it is downloaded.</p>
+        <p class="muted">The voice chosen here is used from the next answer.</p>
         <ModelList kind="tts" bind:selected={config.tts.voice} />
         <label class="field">
           <span>Speed: {config.tts.speed.toFixed(2)}×</span>
@@ -375,26 +375,8 @@
           <span>Agent to switch attached sessions to (empty = keep the session's own agent)</span>
           <input type="text" class="short" bind:value={config.attach.override_agent} />
         </label>
-      {:else if tab === "persona"}
-        <h2>Personality & pet</h2>
-        <p class="muted">
-          Personalities are opencode agents, installed into opencode's global config so they work in every folder. To
-          change one, or add your own, put <code>&lt;name&gt;.md</code> in the data folder's <code>agents/</code> and press
-          Re-sync.
-        </p>
-        <div class="personas">
-          {#each personalities as p (p.name)}
-            <label class="persona" class:active={config.persona.active === p.name}>
-              <input type="radio" name="persona" value={p.name} checked={config.persona.active === p.name} onchange={() => api.setPersonality(p.name)} />
-              <div>
-                <strong>{p.displayName}</strong>
-                <div class="muted">{p.description}</div>
-                <div class="muted small">voice: {p.voice ?? "default"} · pet: {p.pet ?? "default"}</div>
-              </div>
-            </label>
-          {/each}
-          {#if !personalities.length}<p class="muted">No personalities found.</p>{/if}
-        </div>
+      {:else if tab === "pet"}
+        <h2>Pet</h2>
         <label class="field">
           <span>Pet skin</span>
           <select class="short" bind:value={config.persona.pet}>
@@ -402,10 +384,6 @@
           </select>
           <small>Skins live in the data folder's <code>pets/&lt;name&gt;/pet.json</code>.</small>
         </label>
-        <div class="inline">
-          <button onclick={() => (api.resyncPersonas(), refreshPersonas())}>Re-sync agents & skills</button>
-          <span class="muted">Reinstalls the personalities and skills into opencode's global config and tells opencode to reload them.</span>
-        </div>
       {:else if tab === "work"}
         <h2>Work</h2>
         <p class="lead">
@@ -452,8 +430,11 @@
         </label>
       {:else if tab === "memory"}
         <Memory {memory} enabled={config.memory.enabled} />
+      {:else if tab === "logs"}
+        <Logs />
       {:else if tab === "advanced"}
         <h2>Advanced</h2>
+        {#if version}<p class="muted">Jar-vis {version}. What changed in each version: <code>CHANGELOG.md</code> in the repository.</p>{/if}
         <label class="field">
           <span>Log level</span>
           <select class="short" bind:value={config.log.level}>
@@ -473,6 +454,10 @@
           <button onclick={() => api.openPath("logs")}>Open logs folder</button>
           <button onclick={() => api.openPath("config")}>Open config file</button>
           <button class="danger" onclick={reset}>Reset to defaults</button>
+        </div>
+        <div class="inline">
+          <button onclick={() => api.resyncPersonas()}>Re-sync agent & skills</button>
+          <span class="muted">Reinstalls the Jarvis agent and its skills into OpenCode, for example after you edited an override in the data folder.</span>
         </div>
         <p class="muted">Reset keeps the data folder and the push-to-talk key. Voice command phrases are edited in the config file.</p>
       {/if}
@@ -619,24 +604,6 @@
     background: var(--bg-input);
     border: 1px solid var(--border);
     border-radius: 8px;
-  }
-  .personas {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin: 8px 0 14px;
-  }
-  .persona {
-    display: flex;
-    gap: 10px;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    cursor: pointer;
-  }
-  .persona.active {
-    border-color: var(--accent-dim);
-    background: rgba(94, 234, 212, 0.05);
   }
   .toasts {
     position: fixed;

@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWi
 
 use crate::app::{App, Snapshot, ToastLevel};
 use crate::orchestrator::Event;
-use crate::{ipc, personas};
+use crate::ipc;
 
 pub const PET: &str = "pet";
 pub const PANEL: &str = "panel";
@@ -261,16 +261,6 @@ fn build_menu(app: &App) -> tauri::Result<Menu<Wry>> {
         ],
     )?;
 
-    let personalities = personas::list(&cfg);
-    let persona_items: Vec<CheckMenuItem<Wry>> = personalities
-        .iter()
-        .map(|p| {
-            CheckMenuItem::with_id(h, format!("persona:{}", p.name), &p.display_name, true, p.name == cfg.persona.active, None::<&str>)
-        })
-        .collect::<tauri::Result<_>>()?;
-    let persona_refs: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = persona_items.iter().map(|i| i as _).collect();
-    let persona_menu = Submenu::with_items(h, "Personality", !persona_items.is_empty(), &persona_refs)?;
-
     Menu::with_items(
         h,
         &[
@@ -285,7 +275,6 @@ fn build_menu(app: &App) -> tauri::Result<Menu<Wry>> {
             &item("work", "Work…", true)?,
             &item("detach", "Detach", attached)?,
             &open_in,
-            &persona_menu,
             &sep()?,
             &item("settings", "Settings…", true)?,
             &item("quit", "Quit", true)?,
@@ -324,7 +313,7 @@ pub fn create_tray(app: &Arc<App>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Rebuild the menu after anything it reflects changed (mute, personality, attach).
+/// Rebuild the menu after anything it reflects changed (mute, attach).
 pub fn rebuild_tray_menu(app: &App) {
     match build_menu(app) {
         Ok(menu) => {
@@ -370,8 +359,6 @@ pub fn on_menu_event(handle: &AppHandle, id: &str) {
                         app.toast(ToastLevel::Error, format!("{e:#}"));
                     }
                 });
-            } else if let Some(name) = id.strip_prefix("persona:") {
-                ipc::apply_personality(&app, name);
             }
         }
     }

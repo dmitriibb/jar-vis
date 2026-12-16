@@ -98,7 +98,7 @@ let config: Config = {
   stt: { model: "parakeet-tdt-0.6b-v2-int8", preload: true, unload_after_idle_minutes: 0, min_seconds: 0.35, max_seconds: 120, vocabulary: "opencode, Tauri, Rust" },
   tts: { voice: "piper-en_US-lessac-medium", speed: 1, max_spoken_chars: 400, unload_after_idle_minutes: 30 },
   opencode: { url: "", autostart: true, stop_on_exit: false, binary: "", username: "opencode", password: "", workspace_dir: "C:/workspace", model: "", agent: "", variant: "" },
-  persona: { active: "jarvis", pet: "default" },
+  persona: { pet: "default" },
   attach: { override_agent: "" },
   openchamber: { url: "", app_path: "" },
   commands: { wake_word: "jarvis", new_session: [], stop: [], mute: [], unmute: [], repeat: [] },
@@ -167,6 +167,14 @@ export function install() {
           return;
         case "set_muted":
           return set({ muted: args.muted as boolean });
+        case "read_logs": {
+          const logs = [
+            { time: "2026-12-16T09:12:03.120000Z", level: "warn", source: "backend::opencode", text: "opencode event stream ended: error decoding response body" },
+            { time: "2026-12-16T09:10:41.004000Z", level: "info", source: "memory", text: "memory: Running" },
+            { time: "2026-12-15T18:02:11.500000Z", level: "error", source: "orchestrator", text: "Could not switch model: the model is not available\n  caused by: unknown provider" },
+          ];
+          return args.all ? logs : logs.filter((l) => l.level !== "info");
+        }
         case "work_list": {
           const all = mockWork.filter((w) => args.scope === "all" || w.managerId);
           return { sessions: args.scope === "chat" ? all.filter((w) => w.managerId === args.chat) : all };
@@ -225,7 +233,7 @@ export function install() {
         case "copy_text":
           console.debug("[mock] copied", args.text);
           return;
-        case "list_session_agents": return ["build", "plan", "jarvis", "pixel"];
+        case "list_session_agents": return ["build", "plan", "jarvis"];
         case "set_session_agent":
           if (snapshot.session) snapshot.session.agent = String(args.agent);
           set({ session: snapshot.session });
@@ -243,11 +251,6 @@ export function install() {
           return models;
         case "list_input_devices":
           return ["Microphone (USB Audio)", "Headset (Bluetooth)"];
-        case "list_personalities":
-          return [
-            { name: "jarvis", displayName: "Jarvis", description: "Calm, concise voice assistant", voice: "piper-en_US-lessac-medium", speed: 1, pet: "default" },
-            { name: "pixel", displayName: "Pixel", description: "A cheerful pixel-cat assistant", voice: "piper-en_US-amy-low", speed: 1.05, pet: "default" },
-          ];
         case "list_pets":
           return ["default"];
         case "get_pet":

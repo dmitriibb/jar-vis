@@ -122,7 +122,7 @@
       {/if}
       <h3>Data folder</h3>
       <p class="muted">
-        Where Jar-vis keeps its notes, speech models, your personality overrides and, later, its memory. It is created
+        Where Jar-vis keeps its notes, speech models, your agent overrides and, later, its memory. It is created
         if it does not exist, and can be moved later in Settings. It must be outside the Jar-vis source code.
       </p>
       <div class="inline">

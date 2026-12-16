@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { api, keyLabel, on } from "../lib/ipc";
+  import { api, on } from "../lib/ipc";
   import type { PetSkin, Snapshot, Toast } from "../lib/types";
   import Cap from "./Cap.svelte";
   import Sprite from "./Sprite.svelte";
@@ -54,8 +54,7 @@
       case "offline":
         return { text: snap.detail ?? "offline", kind: "warn" };
       default:
-        if (!snap.hotkeyListening) return { text: "hold secondary click to talk", kind: "info" };
-        if (!snap.wizardDone) return { text: `hold ${keyLabel(snap.hotkey)} to talk`, kind: "info" };
+        // Idle: nothing to say unless messages wait their turn.
         return snap.queued > 0 ? { text: `${snap.queued} queued`, kind: "info" } : null;
     }
   });

@@ -131,8 +131,11 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
 
 - [ ] Switching `base.en` to `small.en` downloads it and swaps it without a restart.
 - [ ] Cancelling a download leaves no `.part` file behind.
-- [ ] Switching personality changes the agent of the current session, the voice and the pet.
-- [ ] Putting `<name>.md` in the data folder's `agents/` and pressing Re-sync changes the agent's behaviour. In a dev
+- [ ] "New chat in folder…" opens a folder picker; the new chat runs the `jarvis` agent in that folder, shows
+      "attached: <folder>" and is listed with the other chats.
+- [ ] Choosing another voice in Settings → Voice output is used for the next answer, without a restart.
+- [ ] After an update, `~/.config/opencode/agents/pixel.md` is gone and the tray has no Personality menu.
+- [ ] Putting `jarvis.md` in the data folder's `agents/` and pressing Re-sync (Settings → Advanced) changes the agent's behaviour. In a dev
       build, editing `assistant/agents` and pressing Re-sync does too.
 
 ### Data and projects folders
@@ -151,7 +154,7 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
 ### Brain drawer
 
 - [x] The panel has one header row. ⏱ shows only when something is scheduled.
-- [x] 🧠 lists agents with the Jar-vis personality first and marked default, then models by provider.
+- [x] 🧠 lists agents with the Jarvis agent first and marked default, then models by provider.
 - [x] Thinking shows only for a model with variants. A model without the current level resets it to default.
 - [x] A new agent, model or thinking level applies to the next prompt and is still selected after a restart.
 
@@ -159,7 +162,7 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
 
 - [x] With Docker running, Desktop creates `db/` in the data folder, starts the containers and shows "Running" in
       Settings → General. Docker asks once to share `db/`.
-- [x] OpenCode lists `jarvis_memory` as connected; `~/.config/opencode/opencode.json` is in `jarvis-managed.json`.
+- [x] OpenCode lists `jarvis_memory` as connected; `~/.config/opencode/opencode.json` has the `jarvis_*` entries.
 - [x] "Remember that …" saves a fact; a reworded question in a new session finds it; "forget …" deletes it.
 - [x] The data survives `docker compose down` in `db/`, and Desktop starts memory again within a minute.
 - [x] A backup appears in `db/backups/`.
@@ -173,7 +176,9 @@ Type continuously in an editor while doing each of these. No keystroke may be lo
       text and tags in place (found by its new meaning), and Forget asks once more before it deletes; the service's `/v1/memory` endpoints refuse requests without the token.
 - [x] The memory image builds in about 4 minutes on Docker Desktop's 2 GB VM (two compile jobs; with one per CPU it
       stalled), and a rebuild reuses the compiled crates.
-- [ ] Turning memory off in Settings stops the containers and removes `opencode.json`; turning it on restores both.
+- [ ] Turning memory off in Settings stops the containers and removes `jarvis_memory` from `opencode.json`; turning it on restores both.
+- [ ] A key added by hand to `~/.config/opencode/opencode.json` survives a Re-sync, and no warning appears on the pet.
+- [ ] Settings → Logs lists recent warnings and errors; "Show everything" adds the info lines.
 - [ ] A line added to a note in `notes/` is found by `search_memory` within a minute while Jar-vis runs, also when
       asked in other words; after the line is deleted it is no longer found.
 - [ ] Move to… with memory running stops the database, copies it, and memory comes back from the new folder.
